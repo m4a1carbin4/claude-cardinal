@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
-import type { Backend, CreateInput, Health, Role, RouteInput } from '../types';
+import type { Agent, Backend, CreateInput, Health, Role, RouteInput } from '../types';
 import { RouteFields, emptyRoute } from './RouteFields';
 import { SdkOptionsFields, formFromOptions, toOptions } from './SdkOptionsFields';
 
@@ -9,6 +9,7 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 export function CreateSession({ health, onClose, onCreated }: { health: Health | null; onClose: () => void; onCreated: (name: string) => void }) {
   const sdkOn = !!health?.sdk?.enabled;
   const [backend, setBackend] = useState<Backend>(health?.sdk?.default_backend ?? 'tmux');
+  const [agent, setAgent] = useState<Agent>('claude');
   const [sdkForm, setSdkForm] = useState(() => formFromOptions());
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>('worker');
@@ -38,7 +39,7 @@ export function CreateSession({ health, onClose, onCreated }: { health: Health |
       backend,
       cwd: cwd || undefined,
       prompt: prompt || undefined,
-      ...(sdk ? { sdk: options } : { trust, args: args.trim() ? args.trim().split(/\s+/) : undefined }),
+      ...(sdk ? { sdk: options } : { agent, trust, args: args.trim() ? args.trim().split(/\s+/) : undefined }),
     };
     try {
       await api.create(body);
@@ -79,7 +80,7 @@ export function CreateSession({ health, onClose, onCreated }: { health: Health |
           <label className="check">
             <input type="radio" name="backend" checked={backend === 'tmux'} onChange={() => setBackend('tmux')} />
             <span>
-              <b>tmux</b> <span className="muted small">— Claude Code 화면을 tmux 로 띄움 (터미널로 볼 수 있음)</span>
+              <b>tmux</b> <span className="muted small">— 에이전트 CLI 화면을 tmux 로 띄움 (터미널로 볼 수 있음)</span>
             </span>
           </label>
           <label className="check" title={sdkOn ? '' : '서버를 --sdk (CARDINAL_SDK=1) 로 띄워야 함'}>
@@ -90,6 +91,16 @@ export function CreateSession({ health, onClose, onCreated }: { health: Health |
             </span>
           </label>
         </div>
+
+        {backend === 'tmux' && (
+          <label>
+            에이전트
+            <select value={agent} onChange={(e) => setAgent(e.target.value as Agent)}>
+              <option value="claude">Claude Code (claude)</option>
+              <option value="agy">Antigravity CLI (agy)</option>
+            </select>
+          </label>
+        )}
 
         <label>
           작업 폴더 (선택)
@@ -109,8 +120,8 @@ export function CreateSession({ health, onClose, onCreated }: { health: Health |
         </label>
         {backend === 'tmux' ? (
           <label>
-            claude 추가 인자 (선택)
-            <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="예: --model sonnet" />
+            {agent === 'agy' ? 'agy' : 'claude'} 추가 인자 (선택)
+            <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder={agent === 'agy' ? '예: --model gemini-4-neon-high' : '예: --model sonnet'} />
           </label>
         ) : (
           <>

@@ -72,7 +72,7 @@ A: [cardinal:msg msg_cd34…] B → you · result for msg_ab12… ...
 | `channel_read(limit?, thread?)` | ✓ | ✓ | messages I sent or received (oldest first), plus delivery results for the ones I sent |
 | `drive_list` `drive_read` `drive_write` `drive_move` `drive_delete` | ✓ | ✓ | work with webdrive files (list, read/write text, move, delete). A path without `/` is relative to my session folder → [webdrive](drive.en.md) |
 | `drive_upload(src, path?, keep_source?)` / `drive_load(path, dest?)` | ✓ | ✓ | move local → drive / copy drive → local |
-| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?)` | | ✓ | create a worker. cwd and backend default to the caller's. Records the parent |
+| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | create a worker. cwd, backend and agent (claude/agy, tmux-to-tmux only) default to the caller's. Records the parent |
 | `session_send(name, text, wait=true, timeout_s?, now?, attachments?)` | ✓* | ✓ | send an instruction (queued after the current work). `attachments`: drive files to hand over |
 | `session_wait(name, timeout_s?)` | ✓* | ✓ | wait for the current work to finish, then report. Returns right away on a question/permission wait |
 | `session_report(name)` | ✓* | ✓ | alive?, working/done/interrupted, last human turn in full, pending questions (SDK) |
@@ -110,6 +110,10 @@ A: [cardinal:msg msg_cd34…] B → you · result for msg_ab12… ...
 With no server, or with `--no-mcp`, it's the old way: the CLI prompt and `mcp: false`. That's for people using only the CLI without a server.
 
 When the server creates a session from a master tool, it passes the parent to the CLI via env `CARDINAL_PARENT_NAME` / `CARDINAL_PARENT_ID` (an SDK master has no meta file, so env is the only way). Before, tmux workers created by an SDK master lost their parent record.
+
+### agy sessions (`cardinal new --agent agy`)
+
+Antigravity CLI can't take a per-session MCP config. Instead, the Cardinal plugin (`~/.gemini/config/plugins/cardinal/`) registers a stdio bridge (`src/agy-mcp.ts`) as the `cardinal` server. The bridge forwards requests to the same HTTP endpoint with the same headers, built from `CARDINAL_MCP_URL`/`CARDINAL_INSTANCE`/`CARDINAL_MCP_KEY` in the tmux env. Permission comes from `mcp(cardinal_cardinal/*)` in `--settings` `permissions.allow`. The server is stateless, so nothing needs reattaching after a server restart (`mcp-reconnect` succeeds immediately). Details in [session-system.en.md](session-system.en.md#antigravity-sessions-agy).
 
 ### SDK sessions
 

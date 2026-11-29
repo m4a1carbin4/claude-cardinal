@@ -17,6 +17,8 @@ from .sdk import SdkError, SdkManager
 
 # CLI(src/session.ts NAME_RE)와 같은 규칙
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
+# tmux 세션 안 에이전트 CLI (src/agy.ts AGENTS 와 같음). claude = Claude Code, agy = Antigravity CLI
+AGENTS = ("claude", "agy")
 
 
 class SessionError(Exception):
@@ -63,8 +65,13 @@ class Sessions:
 
     async def create(self, *, name: str, role: str = "worker", prompt: str | None = None, cwd: str | None = None,
                      backend: str | None = None, sdk: dict | None = None, parent: dict | None = None,
-                     trust: bool = False, args: list[str] | None = None) -> dict:
+                     trust: bool = False, args: list[str] | None = None, agent: str | None = None) -> dict:
         backend = backend or ("sdk" if self.settings.sdk else "tmux")
+        agent = agent or "claude"
+        if agent not in AGENTS:
+            raise SessionError(f"모르는 에이전트: {agent} ({' | '.join(AGENTS)})")
+        if backend == "sdk" and agent != "claude":
+            raise SessionError("SDK 세션은 claude 만 (agy 는 backend=tmux)")
         if not NAME_RE.match(name):
             raise SessionError(f"세션 이름 규칙 위반: {name} (영문/숫자/-/_ , 최대 48자)")
         if name == self.settings.admin and self.settings.sdk:
@@ -102,10 +109,10 @@ class Sessions:
             self.db.mark_deleted(existing["id"])
         self.drive.ensure_session(name)
         # 드라이브를 작업 폴더 밖이어도 묻지 않고 읽게. --add-dir 은 값을 여러 개 받는 옵션이라
-        # = 로 붙여야 뒤에 오는 첫 지시를 폴더로 먹지 않음
+        # = 로 붙여야 뒤에 오는 첫 지시를 폴더로 먹지 않음 (agy 도 같은 이름·형식의 옵션)
         claude_args = [*(args or []), f"--add-dir={self.drive.root}"]
         try:
-            await self.cli.new(name, role, prompt, claude_args, cwd=cwd, trust=trust, parent=parent)
+            await self.cli.new(name, role, prompt, claude_args, cwd=cwd, trust=trust, parent=parent, agent=agent)
         except CliError as e:
             raise SessionError(str(e))
         await self.ingestor.sync()

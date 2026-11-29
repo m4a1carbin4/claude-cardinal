@@ -238,6 +238,7 @@ class CardinalMcp:
         for m in (self.master, self.admin):
             m.add_tool(self.session_new, name="session_new", description=(
                 "독립 워커 세션 만들기 (내장 서브 에이전트 대신). cwd 를 안 주면 너와 같은 작업 폴더, backend 를 안 주면 너와 같은 방식. "
+                "agent: tmux 세션 안에서 돌릴 에이전트 (claude = Claude Code, agy = Antigravity CLI). 안 주면 너와 같은 것 (sdk 는 claude만). "
                 "prompt 를 주면 바로 첫 지시를 보내고, wait=true 면 그 턴의 응답까지 기다려 돌려줌. "
                 "attachments: 첫 지시에 붙일 웹드라이브 경로 목록"))
             m.add_tool(self.session_new_worktree, name="session_new_worktree", description=(
@@ -245,7 +246,7 @@ class CardinalMcp:
                 "repo(기본: 너의 작업 폴더)가 git 저장소일 때만 됨. 브랜치는 branch(기본: 세션 이름)로, 이미 있으면 그걸 체크아웃하고 "
                 "없으면 base(기본: 지금 HEAD)에서 새로 만듦. worktree 위치는 dir 로 정하고, 안 주면 카디널 워크스페이스 안 "
                 "<저장소>-<세션 이름>. 세션 만들기가 실패하면 만든 worktree 는 되돌림. 세션을 끝내도 worktree 는 남음 (git worktree remove 로 정리). "
-                "나머지(prompt, wait, attachments, backend, role)는 session_new 와 같음"))
+                "나머지(prompt, wait, attachments, backend, agent, role)는 session_new 와 같음"))
             m.add_tool(self.session_kill, name="session_kill",
                        description="세션 끝내기 (purge=true 면 기록도 삭제 표시)")
             m.add_tool(self.session_screen, name="session_screen", description=(
@@ -309,7 +310,7 @@ class CardinalMcp:
 
     async def session_list(self, ctx: Context = None) -> str:
         self._caller(ctx)
-        rows = [{**{k: s[k] for k in ("name", "role", "backend", "state", "alive", "cwd", "parent_name")},
+        rows = [{**{k: s[k] for k in ("name", "role", "backend", "agent", "state", "alive", "cwd", "parent_name")},
                  **({"admin": True} if self.is_admin(s) else {})}
                 for s in self.db.sessions()]
         return _json(rows)
@@ -350,14 +351,20 @@ class CardinalMcp:
             if not self._waits[me["name"]]:
                 del self._waits[me["name"]]
 
-    async def _create_session(self, me: dict, *, name: str, role: str, cwd: str, backend: str | None) -> dict:
+    async def _create_session(self, me: dict, *, name: str, role: str, cwd: str, backend: str | None,
+                              agent: str | None = None) -> dict:
+        backend = backend or me["backend"]
+        # 에이전트도 안 주면 너와 같은 것 (tmux 끼리일 때만. sdk 는 항상 claude)
+        if not agent:
+            agent = (me.get("agent") or "claude") if backend == "tmux" and me["backend"] == "tmux" else "claude"
         return await self.sessions.create(
-            name=name, role=role, prompt=None, cwd=cwd, backend=backend or me["backend"],
+            name=name, role=role, prompt=None, cwd=cwd, backend=backend, agent=agent,
             parent={"id": me["id"], "name": me["name"]}, trust=True)
 
     async def _first_prompt(self, me: dict, row: dict, prompt: str | None, wait: bool, timeout_s: int,
                             attachments: list[str] | None) -> dict[str, Any]:
-        out: dict[str, Any] = {"created": row.get("name"), "backend": row.get("backend"), "cwd": row.get("cwd")}
+        out: dict[str, Any] = {"created": row.get("name"), "backend": row.get("backend"), "agent": row.get("agent"),
+                               "cwd": row.get("cwd")}
         if prompt:
             out["send"] = await self.sessions.send(row["name"], prompt, wait=wait, timeout_s=min(timeout_s, MAX_WAIT_S),
                                                    attachments=self._drive_paths(me, attachments))
@@ -365,12 +372,13 @@ class CardinalMcp:
 
     async def session_new(self, name: str, prompt: str | None = None, role: str = "worker", cwd: str | None = None,
                           backend: str | None = None, wait: bool = False, timeout_s: int = DEFAULT_WAIT_S,
-                          attachments: list[str] | None = None, ctx: Context = None) -> str:
+                          attachments: list[str] | None = None, agent: str | None = None, ctx: Context = None) -> str:
         me = self._caller(ctx)
         if role not in ("worker", "master"):
             raise ToolError("role 은 worker 또는 master")
         try:
-            row = await self._create_session(me, name=name, role=role, cwd=cwd or me["cwd"], backend=backend)
+            row = await self._create_session(me, name=name, role=role, cwd=cwd or me["cwd"], backend=backend,
+                                             agent=agent)
             out = await self._first_prompt(me, row, prompt, wait, timeout_s, attachments)
         except ToolError:
             raise
@@ -382,7 +390,7 @@ class CardinalMcp:
                                    repo: str | None = None, branch: str | None = None, base: str | None = None,
                                    dir: str | None = None, backend: str | None = None, wait: bool = False,
                                    timeout_s: int = DEFAULT_WAIT_S, attachments: list[str] | None = None,
-                                   ctx: Context = None) -> str:
+                                   agent: str | None = None, ctx: Context = None) -> str:
         me = self._caller(ctx)
         if role not in ("worker", "master"):
             raise ToolError("role 은 worker 또는 master")
@@ -393,7 +401,7 @@ class CardinalMcp:
         except wtree.WorktreeError as e:
             raise ToolError(f"worktree 실패: {e}")
         try:
-            row = await self._create_session(me, name=name, role=role, cwd=wt.cwd, backend=backend)
+            row = await self._create_session(me, name=name, role=role, cwd=wt.cwd, backend=backend, agent=agent)
         except BaseException as e:
             # 세션이 안 만들어졌으니 방금 만든 worktree(와 새 브랜치)는 되돌림
             await asyncio.shield(wtree.remove(wt))

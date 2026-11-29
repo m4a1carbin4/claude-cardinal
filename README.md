@@ -19,6 +19,7 @@ Claude Code 세션 여러 개 띄워놓고 쓰다 보니 관리가 귀찮아서,
 
 - **세션마다 tmux 터미널 하나**
   Claude Code 세션 띄우면 WebSocket으로 붙는 tmux 터미널도 하나씩 같이 뜨게.
+  `--agent agy` 면 Claude Code 대신 Google Antigravity CLI(`agy`)를 같은 방식으로 굴림 (상태·보내기·결과·카디널 MCP·되살리기, [docs/session-system.md](docs/session-system.md#antigravity-세션-agy)).
 
 - **워커 / 마스터**
   - 워커: 자기 일만 함.
@@ -127,6 +128,7 @@ cardinal new w4 --cwd ~/repo/app --trust         # 작업 폴더 지정 (처음 
 cardinal new boss --role master                  # 마스터
 cardinal new w2 --prompt "테스트 돌려봐" --wait   # 첫 지시 주고 끝날 때까지 대기
 cardinal new w3 -- --model sonnet               # -- 뒤는 claude 인자 그대로
+cardinal new g1 --agent agy --trust              # Claude Code 대신 Antigravity CLI (agy, 로그인돼 있어야 함)
 
 cardinal ls                                      # 목록 + 상태
 cardinal send w1 "README 읽고 요약해" --wait      # 보내고 끝나면 마지막 응답 출력
@@ -180,7 +182,7 @@ cd web && pnpm install && pnpm build   # → web/dist, 카디널 서버가 / 에
 pnpm dev                               # 개발: http://localhost:5173, /api·/ws 는 7878 서버로 프록시
 ```
 
-세션 목록(실시간) · 새 세션(tmux / SDK, 작업 폴더, 신뢰 자동 수락, SDK 옵션, 라우트) · 세션별 터미널 / 메시지·키 보내기 / 결과 / 훅 이벤트 / 라우트 · SDK 세션은 대화(실시간, 질문·권한 답하기) / MCP / 설정 · 채널 이벤트→전달→답장 흐름과 local 메시지 넣기 · 디스코드 연결 상태.
+세션 목록(실시간) · 새 세션(tmux / SDK, 에이전트 claude / agy, 작업 폴더, 신뢰 자동 수락, SDK 옵션, 라우트) · 세션별 터미널 / 메시지·키 보내기 / 결과 / 훅 이벤트 / 라우트 · SDK 세션은 대화(실시간, 질문·권한 답하기) / MCP / 설정 · 채널 이벤트→전달→답장 흐름과 local 메시지 넣기 · 디스코드 연결 상태.
 · 드라이브(파일 올리기·받기·편집, 세션 폴더 탭, 요청에 파일 첨부).
 주소 해시로 화면을 고를 수 있음: `/#s=<세션 이름>`, `/#channel`, `/#drive`. 자세한 건 [docs/web-ui.md](docs/web-ui.md).
 

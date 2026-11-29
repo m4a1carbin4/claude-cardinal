@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   backend           TEXT NOT NULL DEFAULT 'tmux', -- tmux (CLI + Claude Code TUI) | sdk (서버 안 Claude Agent SDK)
   sdk_options       TEXT,                      -- sdk 세션 설정 (JSON). restart 할 때 그대로 다시 씀
   mcp               INTEGER NOT NULL DEFAULT 0, -- 카디널 MCP 에 붙어 있음 (sdk 는 항상, tmux 는 서버가 떠 있을 때 만든 것)
+  agent             TEXT NOT NULL DEFAULT 'claude', -- tmux 세션 안 에이전트 CLI: claude (Claude Code) | agy (Antigravity CLI). sdk 는 claude
   updated_at        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_name ON sessions(name, created_at);
@@ -187,6 +188,8 @@ class DB:
         if "mcp" not in cols:
             self.conn.execute("ALTER TABLE sessions ADD COLUMN mcp INTEGER NOT NULL DEFAULT 0")
             self.conn.execute("UPDATE sessions SET mcp=1 WHERE backend='sdk'")
+        if "agent" not in cols:
+            self.conn.execute("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'")
         if "allow_bots" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
             self.conn.execute("ALTER TABLE routes ADD COLUMN allow_bots INTEGER NOT NULL DEFAULT 0")
 
@@ -212,14 +215,14 @@ class DB:
             """
             INSERT INTO sessions (id, name, role, tmux, cwd, claude_args, created_at, alive,
                                   state, state_at, last_event, detail, tool, transcript_path,
-                                  claude_session_id, parent_id, parent_name, mcp, updated_at)
+                                  claude_session_id, parent_id, parent_name, mcp, agent, updated_at)
             VALUES (:id, :name, :role, :tmux, :cwd, :args, :created, :alive,
                     :state, :state_at, :event, :detail, :tool, :transcript, :claude_sid, :parent_id, :parent_name,
-                    :mcp, :now)
+                    :mcp, :agent, :now)
             ON CONFLICT(id) DO UPDATE SET
               alive=:alive, state=:state, state_at=:state_at, last_event=:event, detail=:detail,
               tool=:tool, transcript_path=COALESCE(:transcript, transcript_path),
-              claude_session_id=:claude_sid, deleted_at=NULL, updated_at=:now
+              claude_session_id=:claude_sid, agent=:agent, deleted_at=NULL, updated_at=:now
             """,
             {
                 "id": meta.get("instanceId") or meta["claudeSessionId"],
@@ -240,6 +243,7 @@ class DB:
                 "parent_id": (meta.get("parent") or {}).get("instanceId"),
                 "parent_name": (meta.get("parent") or {}).get("name"),
                 "mcp": int(bool(meta.get("mcp"))),
+                "agent": meta.get("agent") or "claude",
                 "now": now(),
             },
         )

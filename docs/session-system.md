@@ -2,7 +2,7 @@
 
 [English](session-system.en.md)
 
-카디널 본체 들어가기 전 바닥 공사. Claude Code 세션 하나 = tmux 세션 하나, 그걸 CLI/웹소켓/다른 claude 세션에서 만지는 구조.
+카디널 본체 들어가기 전 바닥 공사. Claude Code 세션 하나 = tmux 세션 하나 (`--agent agy` 면 Antigravity CLI, [아래](#antigravity-세션-agy)), 그걸 CLI/웹소켓/다른 claude 세션에서 만지는 구조.
 
 ## 한눈에
 
@@ -34,7 +34,10 @@ CLI는 서버 없이 tmux랑 파일만 직접 만짐. 서버(`server/`, Python)�
 | `src/store.ts` | 세션 기록 파일 읽기/쓰기 |
 | `src/hook.ts` | Claude Code 훅. 이벤트 받아서 상태 갱신 |
 | `src/session.ts` | 생성, 상태 조회, send/keys/wait, report, kill |
-| `src/transcript.ts` | 트랜스크립트(jsonl)를 턴 단위로 파싱 |
+| `src/transcript.ts` | 트랜스크립트(jsonl)를 턴 단위로 파싱 (agy 파일이면 `agy.ts` 로) |
+| `src/agy.ts` | [Antigravity 세션](#antigravity-세션-agy): 카디널 플러그인, `--settings`, 화면 판정, 트랜스크립트 파서 |
+| `src/agy-hook.ts` | agy 훅 (플러그인이 부름). 이벤트 받아서 상태 갱신, 첫 입력 때 카디널 안내 넣기 |
+| `src/agy-mcp.ts` | agy 용 카디널 MCP 다리 (stdio ⇄ 서버 Streamable HTTP) |
 | `src/reply.ts` | `cardinal reply` (채널 이벤트에 답장, 서버로 전송) |
 | `src/cli.ts` | `cardinal` 명령 |
 | `bin/cardinal` | CLI 래퍼 스크립트 |
@@ -260,10 +263,108 @@ assistant  text          ← 마지막 답 (stop_reason: end_turn)
 
 launchd 아래에서 띄운 tmux 서버는 따로 떨어져 나가서(부모 PID 1, 자기 프로세스 그룹) 서버를 다시 시작해도 안 죽음 (확인).
 
+## Antigravity 세션 (agy)
+
+`cardinal new <이름> --agent agy` 하면 tmux 안에 Claude Code 대신 **Google Antigravity CLI(`agy`)** 를 띄움. 기본은 `--agent claude` 라 안 주면 예전과 똑같음. 서버·웹 UI·MCP `session_new` 도 `agent` 를 받음 (backend 는 tmux 만, SDK 는 claude 만). 확인한 버전: agy 1.5.19 (로그인은 미리 돼 있어야 함. OAuth 를 물으면 `cardinal attach` 로 사람이 처리).
+
+```
+cardinal new a1 --agent agy --trust --prompt "..." --wait   # -- 뒤는 agy 인자 (예: -- --model gemini-4-neon-high)
+cardinal send a1 "..." --wait / report / last / keys / screen / kill / revive   # claude 세션과 같음
+```
+
+agy 는 세션별로 줄 수 있는 설정이 적어서(훅·MCP 는 설정 파일로만, 첫 대화 ID 를 미리 못 정함 등) 아래처럼 맞춤. 코드는 `src/agy.ts`(플러그인·설정·트랜스크립트), `src/agy-hook.ts`(훅), `src/agy-mcp.ts`(MCP 다리).
+
+### 띄우기
+
+```
+tmux … "exec env CARDINAL_SESSION=… CARDINAL_INSTANCE=… CARDINAL_HOME=… PATH=… \
+   CARDINAL_AGY_HOOK=<repo>/dist/agy-hook.js CARDINAL_NODE=<node> CARDINAL_HOOK_DIR=<훅 폴더> \
+   [CARDINAL_MCP_URL=<서버>/mcp/<worker|master> CARDINAL_MCP_KEY=<HMAC>] \
+   'agy' ['--settings' '<JSON>'] ['--conversation' '<대화 ID>'] [agy 인자… (서버는 --add-dir=<드라이브>)] ['-i' '<첫 지시>']"
+```
+
+- 작업 폴더는 tmux `-c` (agy 에 `--cwd` 없음). 웹드라이브는 claude 와 같은 `--add-dir=<드라이브>`.
+- `--settings` 는 그 세션에만 쓰이고 저장 안 됨. **사용자 설정(`~/.gemini/antigravity-cli/settings.json`)의 목록에 카디널 것만 더해서** 넘김 (키 단위로 덮어써서):
+  - `permissions.allow` + `mcp(cardinal_cardinal/*)` → 카디널 MCP 도구가 승인 없이 돎
+  - `--trust`(와 revive) 면 `trustedWorkspaces` + 작업 폴더 → 신뢰 다이얼로그가 안 뜨고, 사용자 설정에도 안 남음
+- 첫 지시(`--prompt`)는 `-i` 로 (agy 는 위치 인자로 첫 지시를 못 받음).
+- agy 는 뜰 때 훅이 안 옴 → 화면 맨 아래가 `? for shortcuts` 면 `idle`(event `Ready`)로 적음 (`new` 가 최대 60초 기다림, 이후 조회 때도 확인).
+
+### 훅: 카디널 플러그인
+
+agy 는 훅을 `~/.gemini/config/hooks.json`, `<프로젝트>/.agents/hooks.json`, 플러그인 `hooks.json` 에서만 읽음 (`settings.json`/`--settings` 의 hooks 는 안 읽음, 설정 폴더를 바꾸는 옵션·환경변수도 없음). 사용자 전역 설정을 덮어쓰거나 사용자 저장소(작업 폴더)에 `.agents/` 를 만들지 않으려고 **카디널 전용 플러그인** `~/.gemini/config/plugins/cardinal/` 을 씀. agy 세션을 띄울 때마다 내용이 다르면 다시 씀.
+
+- 내용은 설치 위치와 상관없이 고정. 훅 명령은 `[ -n "$CARDINAL_AGY_HOOK" ] && exec "$CARDINAL_NODE" "$CARDINAL_AGY_HOOK"; exit 0` 하나라서 **카디널이 띄운 프로세스(tmux env 가 있는 것)만** 카디널 훅을 부르고, 사용자가 직접 띄운 agy 에선 아무것도 안 함 (출력 없이 0 → agy 는 평소대로). 플러그인 훅 프로세스도 agy 의 환경변수를 그대로 물려받음 (실측).
+- 다른 카디널 설치(worktree 등)가 써도 내용이 같아서 서로 안 꼬임. 각 세션은 자기 env 의 `CARDINAL_AGY_HOOK` 경로를 부름.
+- 지우려면 폴더째 지우면 됨 (다음 agy 세션 때 다시 생김).
+
+훅 → 상태 (실측, `src/agy-hook.ts`):
+
+| 이벤트 | 상태 | 비고 |
+| --- | --- | --- |
+| `SessionStart` | busy | 뜰 때가 아니라 **새 대화의 첫 입력 때** 한 번 (`/clear` 뒤 첫 입력 때 또). `conversationId` 를 state 의 `claudeSessionId` 로 적음. `--conversation` 으로 이어 띄울 땐 안 옴 |
+| `PreInvocation` | busy | 모델 호출마다. 턴 시작 = `invocationNum` 0 |
+| `PreToolUse` / `PostToolUse` | busy | 턴 밖(idle)에서 온 건 무시 (claude 와 같은 규칙) |
+| `PostInvocation` | - | 로그만 |
+| `Stop` | idle | **턴마다 한 번** 옴 (`fullyIdle: true`, `terminationReason: NO_TOOL_CALL`). `fullyIdle: false` 면 그대로 둠 |
+
+- `PreToolUse` 훅이 `{}` 를 출력하면 **도구가 거부됨** (decision 필수, 실측). 그래서 카디널 훅은 `SessionStart` 말고는 아무것도 출력 안 함.
+- **승인 대기 알림 훅이 없음** (claude 의 `Notification`). 작업 중 화면 맨 아래 4줄에 선택 다이얼로그 안내(`↑/↓ Navigate`)가 뜨면 `waiting`(event `Dialog`, detail `승인 대기: <명령>`)으로 보고, 다이얼로그가 닫혔는데 훅이 안 왔으면 `busy` 로 되돌림. CLI 는 조회할 때 state.json 에 적고, 서버 수집기(`ingest.py agy_screen`)도 같은 규칙으로 DB 를 보정. 기본 auto 모드는 웬만한 명령을 다 자동 승인해서 잘 안 뜸 (accept-edits 모드의 명령 실행 승인으로 확인).
+- **Esc 중단은 `Stop` 도 트랜스크립트 표시도 없음** (실측). 작업 중엔 맨 아래가 `esc to cancel` 이라 claude 와 같은 화면 판정(`esc to` 가 3초 넘게 안 보이면 중단)이 그대로 먹힘 → `idle`/`Interrupted`. agy 는 중단해도 입력창이 비어 있어서 `restoredInput` 은 안 씀.
+
+### 카디널 안내 (시스템 프롬프트)
+
+agy 엔 `--append-system-prompt` 가 없고, 규칙 파일(`AGENTS.md`/`GEMINI.md`)은 작업 폴더나 전역(`~/.gemini/…`)에만 둘 수 있어서 세션마다 다르게 못 줌. 대신 카디널이 띄울 때 훅 폴더에 `agy-prompt.md` 를 써두고, **`SessionStart` 훅이 `injectSteps` 시스템 메시지로 넣음**. 대화 기록에 남아서 `--conversation` 으로 이어 띄워도 그대로 있고, `/clear` 하면 새 대화 첫 입력 때 다시 들어감 (확인). 내용은 claude 와 같은 역할 프롬프트에서 도구 이름만 agy 식으로 바꾼 것.
+
+### 카디널 MCP: stdio 다리
+
+agy 는 MCP 도 설정 파일(전역/프로젝트/플러그인)에서만 읽고 (`--settings` 에 `mcpServers` 를 넣으면 `unknown setting`), 플러그인 MCP 설정의 `${VAR}` 는 환경변수로 안 풀림 (실측: 문자 그대로 `${CARDINAL_MCP_URL}` 로 요청). 세션마다 다른 주소·키(`X-Cardinal-Instance`/`X-Cardinal-Key`)를 직접 못 넣어서, 플러그인에 **stdio MCP 서버 `cardinal`** 로 다리(`bridge.mjs` = `dist/agy-mcp.js` 복사본)를 등록함:
+
+- 다리는 tmux env 의 `CARDINAL_MCP_URL`/`CARDINAL_INSTANCE`/`CARDINAL_MCP_KEY` 로 JSON-RPC 를 카디널 서버 Streamable HTTP 로 그대로 넘김 (JSON / SSE 응답 둘 다).
+- env 가 없으면(카디널 밖 agy) 도구 0개짜리 빈 서버로 답함.
+- 카디널 MCP 가 stateless 라 **서버가 다시 떠도 다음 호출부터 그냥 됨** (claude 처럼 `/mcp reconnect` 할 필요 없음, `mcp-reconnect` 은 agy 세션에선 바로 성공). 받은 주소로 연결이 안 되면 `server.json` 의 주소로 한 번 더 해봄.
+- agy 에서 서버 이름은 `<플러그인>_<서버>` = `cardinal_cardinal`. 모델은 `call_mcp_tool(ServerName=cardinal_cardinal, ToolName=…)` 로 부름. 오래 기다리는 도구 때문에 `timeoutSeconds: 3700`.
+
+### 트랜스크립트
+
+`~/.gemini/antigravity-cli/brain/<대화 ID>/.system_generated/logs/transcript.jsonl`, 한 줄 = 한 스텝 (형식은 문서에 없어서 실측):
+
+```
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"…","content":"<USER_REQUEST>\n지시\n</USER_REQUEST>\n<ADDITIONAL_METADATA>…"}
+{"type":"SYSTEM_MESSAGE","source":"SYSTEM_SDK",…}                 ← 훅이 넣은 안내 등
+{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"답","tool_calls":[{"name":"run_command","args":{…}}]}
+{"type":"GENERIC","source":"MODEL","content":"도구 결과…"}
+```
+
+턴 = `USER_INPUT`(source `USER_EXPLICIT`)부터 다음 사람 입력 전까지, 응답 = `PLANNER_RESPONSE` 의 `content`, 도구 = `tool_calls` (인자 값이 JSON 문자열로 한 번 더 감싸져 있어서 풀어서 보여줌). 도구 호출 없는 `DONE` 응답으로 끝나면 완료. `transcript.ts readTurns` 가 첫 줄 모양(`step_index`)으로 agy 파일을 알아보고 `agy.ts parseTurns` 로 넘김 → `report`/`last`/`send --wait` 가 그대로 씀. 훅이 주는 `transcriptPath` 는 `transcript_full.jsonl` 이라 state 에는 그게 남지만 카디널은 대화 ID 로 `transcript.jsonl` 을 찾음.
+
+### 되살리기
+
+`revive` 는 훅이 마지막으로 본 대화 ID 의 트랜스크립트가 있으면 `agy --conversation <ID>` (같은 대화), 첫 입력 전에 죽었으면 새로 띄움. 신뢰 목록에 작업 폴더를 넣어 띄움 (이미 신뢰했던 폴더).
+
+### 확인한 것 / 안 되는 것
+
+확인 (agy 1.5.19, 임시 서버 `CARDINAL_HOME` 따로, 포트 17878):
+- CLI `new --agent agy --trust` → `idle`(Ready), `send --wait` → `busy` → `idle`, 응답·도구 목록이 `report`/`last` 로. `new --prompt --wait` (`-i`).
+- 카디널 안내가 들어감 (자기 세션 이름·역할을 앎), 카디널 MCP 도구가 승인 없이 돎 (`session_list`, `drive_read`).
+- API 로 agy 마스터 생성 → 마스터가 `session_new` 로 워커를 만듦 (agent 를 안 줘도 agy 로 물려받음) → `wait=true` 로 답 받음.
+- 서버 재시작 뒤 다시 붙이기 없이 MCP 도구 호출 됨.
+- Esc 중단 → `Interrupted` (CLI, 서버 수집기 둘 다). 명령 승인 다이얼로그 → `waiting` → 승인 뒤 `idle` (둘 다).
+- 신뢰 다이얼로그: `--trust` 없이 처음 쓰는 폴더 → `starting` + `trustPrompt`, `new --wait` 가 바로 실패로 알려줌.
+- tmux 를 죽인 뒤 `revive` → `--conversation` 으로 같은 대화 (첫 질문을 기억함). `/clear` → 대화 ID 바뀜 + 안내 다시 들어감. `kill`/`kill --purge`.
+
+안 되는 것 / 다른 점:
+- 첫 입력 전엔 대화 ID 가 없음 (`claudeSessionId` 가 빈 문자열). 그 전에 죽으면 revive 는 새 대화.
+- `waiting` 은 화면 판정이라 다이얼로그 문구가 바뀌면 못 알아볼 수 있음. 질문(사람에게 묻는 선택지)도 같은 안내가 뜨면 `waiting` 으로 봄 (미확인).
+- `/clear` 같은 슬래시 명령은 훅이 없어서 `send` 가 "받았다는 신호를 못 봄" 경고를 냄 (실제로는 들어감).
+- Ctrl+C 는 idle 일 때 두 번 누르면 agy 가 꺼짐. 중단은 `cardinal keys <이름> Escape` 를 권장.
+- 카디널 MCP 서버 쪽 `instructions` 를 agy 가 쓰는지는 미확인 (안내는 SessionStart 시스템 메시지로 따로 넣음).
+- 테스트할 때 쓴 대화들은 agy `/resume` 목록에 남음 (`agy conversations` 로 정리).
+
 ## CLI
 
 ```
-cardinal new <이름> [--role worker|master] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude 인자...]
+cardinal new <이름> [--role worker|master] [--agent claude|agy] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude·agy 인자...]
 cardinal ls [--json]
 cardinal status <이름> [--json]
 cardinal send <이름> <텍스트|-> [--wait] [--timeout 초] [--no-enter] [--force]

@@ -23,7 +23,7 @@ pnpm dev        # 개발 서버 http://localhost:5173. /api, /ws 는 카디널 �
 | --- | --- | --- |
 | `GET /api/health` | 채널 상태, 세션 수, `sdk` | 상단 칩 (디스코드 off/connecting/ready/실패, SDK 모드 · 살아있는 SDK 세션 수), 10초마다. 새 세션 창의 기본 백엔드 |
 | `GET /api/sessions` | `all` (삭제된 것 포함) | 왼쪽 목록, "삭제된 것도" |
-| `POST /api/sessions` | `name`, `role`, `cwd`, `trust`, `prompt`, `args`, `routes[]`, `backend`, `sdk{…}` | "새 세션" 창의 모든 칸 (`sdk`는 `setting_sources`만 빼고 전부) |
+| `POST /api/sessions` | `name`, `role`, `cwd`, `trust`, `prompt`, `args`, `routes[]`, `backend`, `agent`(claude/agy, tmux 만), `sdk{…}` | "새 세션" 창의 모든 칸 (`sdk`는 `setting_sources`만 빼고 전부) |
 | `DELETE /api/sessions/<이름>` | `purge` | "종료" / "종료 + 기록 삭제" |
 | `POST …/send` | `text`, `wait`, `timeout_s`, `submit`, `now`, `force` | 보내기 탭: 응답 기다리기 + 최대 초, 붙여넣기만(Enter 안 누름), 바로 끼워넣기, 강제. SDK 세션은 붙여넣기만·키·16KB 한도 없음 |
 | `POST …/keys` | 임의 tmux 키 | 보내기 탭: 자주 쓰는 키 버튼 + 키 직접 입력 |

@@ -23,7 +23,7 @@ pnpm dev        # dev server http://localhost:5173; /api and /ws are proxied to 
 | --- | --- | --- |
 | `GET /api/health` | channel status, session count, `sdk` | top chips (Discord off/connecting/ready/failed, SDK mode · live SDK sessions), every 10s. Default backend in the new session dialog |
 | `GET /api/sessions` | `all` (include deleted) | left list, "삭제된 것도" |
-| `POST /api/sessions` | `name`, `role`, `cwd`, `trust`, `prompt`, `args`, `routes[]`, `backend`, `sdk{…}` | every field of the "새 세션" dialog (`sdk`: everything except `setting_sources`) |
+| `POST /api/sessions` | `name`, `role`, `cwd`, `trust`, `prompt`, `args`, `routes[]`, `backend`, `agent` (claude/agy, tmux only), `sdk{…}` | every field of the "새 세션" dialog (`sdk`: everything except `setting_sources`) |
 | `DELETE /api/sessions/<name>` | `purge` | "종료" / "종료 + 기록 삭제" |
 | `POST …/send` | `text`, `wait`, `timeout_s`, `submit`, `now`, `force` | Send tab: wait for reply + max seconds, paste only (no Enter), inject now, force. SDK sessions have no paste-only, keys or 16KB limit |
 | `POST …/keys` | any tmux keys | Send tab: common key buttons + free-form key input |
