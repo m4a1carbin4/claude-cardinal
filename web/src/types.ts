@@ -53,11 +53,15 @@ export interface SdkOptions {
   chrome: boolean | null; // Claude in Chrome. null: 전역 설정(~/.claude.json) 따름
 }
 
+// claude = Claude Code, agy = Antigravity CLI (tmux 세션만)
+export type Agent = 'claude' | 'agy';
+
 export interface Session {
   id: string; // 세션 고유 키 (instanceId)
   name: string;
   role: Role;
   backend: Backend;
+  agent: Agent; // tmux 세션 안 에이전트 CLI (sdk 는 항상 claude)
   sdk_options: SdkOptions | null; // backend=sdk 일 때만
   admin?: boolean; // 관리자 세션 (서버가 켤 때마다 같은 대화로 띄우는 마스터)
   mcp: boolean; // 카디널 MCP(mcp__cardinal__*)에 붙어 있음. false 면 서버 없이 띄운 세션이라 모델이 CLI 를 씀
@@ -294,6 +298,7 @@ export interface CreateInput {
   args?: string[];
   routes: RouteInput[];
   backend?: Backend;
+  agent?: Agent;
   sdk?: Partial<SdkOptions>;
 }
 

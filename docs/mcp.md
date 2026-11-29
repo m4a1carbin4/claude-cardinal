@@ -72,7 +72,7 @@ A: [cardinal:msg msg_cd34…] B → 너 · msg_ab12… 에 대한 결과 ...
 | `channel_read(limit?, thread?)` | ✓ | ✓ | 내가 보냈거나 받은 채널 메시지 (오래된 것부터) + 보낸 것의 전달 결과 |
 | `drive_list` `drive_read` `drive_write` `drive_move` `drive_delete` | ✓ | ✓ | 웹드라이브 파일 다루기 (목록, 글 읽기/쓰기, 옮기기, 지우기). 경로를 `/` 없이 쓰면 내 세션 폴더 기준 → [웹드라이브](drive.md) |
 | `drive_upload(src, path?, keep_source?)` / `drive_load(path, dest?)` | ✓ | ✓ | 로컬 → 드라이브로 옮기기 / 드라이브 → 로컬로 복사 |
-| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?)` | | ✓ | 워커 만들기. cwd·backend 기본은 부른 세션과 같게. 부모 기록 |
+| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | 워커 만들기. cwd·backend·agent(claude/agy, tmux 끼리만) 기본은 부른 세션과 같게. 부모 기록 |
 | `session_new_worktree(name, prompt?, role?, repo?, branch?, base?, dir?, backend?, wait?, timeout_s?, attachments?)` | | ✓ | `session_new` + 작업 폴더를 새 git worktree 로. `repo`(기본: 부른 세션 cwd)가 git 저장소일 때만. 브랜치 기본은 세션 이름(있으면 체크아웃, 없으면 `base`/HEAD 에서 생성). 위치는 `dir`, 없으면 카디널 워크스페이스의 `<저장소>-<세션>`. 세션 생성 실패 시 worktree 되돌림, 세션을 끝내도 worktree 는 남음 |
 | `session_send(name, text, wait=true, timeout_s?, now?, attachments?)` | ✓* | ✓ | 지시 보내기 (작업 중이면 끝난 뒤 차례로). `attachments`: 넘길 드라이브 파일 |
 | `session_wait(name, timeout_s?)` | ✓* | ✓ | 지금 일이 끝날 때까지 기다리고 결과 보고. 질문/권한 대기에 걸리면 바로 |
@@ -111,6 +111,10 @@ A: [cardinal:msg msg_cd34…] B → 너 · msg_ab12… 에 대한 결과 ...
 서버가 없거나 `--no-mcp`면 예전 그대로: CLI용 프롬프트, `mcp: false`. 사람이 서버 없이 CLI만 쓰는 경우.
 
 서버가 마스터 도구로 만들 때 부모는 env `CARDINAL_PARENT_NAME` / `CARDINAL_PARENT_ID`로 CLI에 넘김 (SDK 마스터는 meta 파일이 없어서 env 말고는 못 넘김). 예전엔 SDK 마스터가 만든 tmux 워커는 부모 기록이 빠졌음.
+
+### agy 세션 (`cardinal new --agent agy`)
+
+Antigravity CLI 는 세션별 MCP 설정을 못 받아서, 카디널 플러그인(`~/.gemini/config/plugins/cardinal/`)에 stdio 다리(`src/agy-mcp.ts`)를 `cardinal` 서버로 두고 tmux env 의 `CARDINAL_MCP_URL`/`CARDINAL_INSTANCE`/`CARDINAL_MCP_KEY` 로 위와 같은 HTTP 엔드포인트·헤더로 넘김. 권한은 `--settings` 의 `permissions.allow` 에 `mcp(cardinal_cardinal/*)`. 서버가 stateless 라 서버가 다시 떠도 다시 붙일 게 없음 (`mcp-reconnect` 은 바로 성공). 자세한 건 [session-system.md](session-system.md#antigravity-세션-agy).
 
 ### SDK 세션
 

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Agent } from './agy.js';
 import { SESSIONS_DIR, hookDir, sessionDir } from './paths.js';
 
 export type Role = 'worker' | 'master';
@@ -17,9 +18,12 @@ export interface SessionMeta {
   instanceId?: string; // 세션 고유 키 = 훅 폴더 이름. 없으면 예전 방식 세션
   tmux: string;
   role: Role;
+  agent?: Agent; // 세션 안 에이전트 CLI. 없으면 claude (예전 세션 포함)
   cwd: string;
-  claudeSessionId: string; // 처음 띄울 때 지정한 ID. /clear 하면 claude 쪽 ID는 바뀜 (state 쪽 참고)
-  claudeArgs: string[];
+  // 처음 띄울 때 지정한 ID. /clear 하면 claude 쪽 ID는 바뀜 (state 쪽 참고).
+  // agy 는 미리 못 정해서 빈 문자열로 시작하고, 대화 ID 는 SessionStart 훅이 state 에 적음
+  claudeSessionId: string;
+  claudeArgs: string[]; // 에이전트 CLI 에 그대로 넘기는 인자 (agy 세션이면 agy 인자)
   createdAt: string;
   parent?: { name: string; instanceId: string }; // 이 세션을 만든 카디널 세션 (마스터가 워커를 띄운 경우)
   mcp?: boolean; // 카디널 MCP(서버)에 붙여 띄움. 아니면 서버 없이 띄운 것 → 모델이 CLI 를 씀

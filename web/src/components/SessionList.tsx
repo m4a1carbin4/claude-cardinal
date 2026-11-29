@@ -75,6 +75,7 @@ export function SessionList({
               <span className={`role ${s.role}`}>{s.role}</span>
               {s.admin && <span className="role admin">admin</span>}
               {s.backend === 'sdk' && <span className="role sdk">SDK</span>}
+              {s.agent === 'agy' && <span className="role agy" title="Antigravity CLI 세션">agy</span>}
               {isHidden && <span className="role">숨김</span>}
             </span>
             <span className="si-sub">

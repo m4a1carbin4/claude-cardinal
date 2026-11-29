@@ -44,6 +44,8 @@ export function SessionView({
   onGone: () => void;
 }) {
   const sdk = session.backend === 'sdk';
+  const agy = session.agent === 'agy';
+  const agentName = agy ? 'agy' : 'claude';
   const tabs = sdk ? SDK_TABS : TMUX_TABS;
   const [tab, setTab] = useState<Tab>(sdk ? 'live' : 'terminal');
   const [readonly, setReadonly] = useState(false);
@@ -123,8 +125,8 @@ export function SessionView({
               {session.sdk_options.permission_mode} · {session.sdk_options.model ?? '기본 모델'}
             </span>
           )}
-          <span title="지금 claude 세션 ID (/clear 하면 바뀜)">
-            claude <code>{(session.claude_session_id ?? '').slice(0, 8)}</code>
+          <span title={`지금 ${agy ? 'agy 대화' : 'claude 세션'} ID (/clear 하면 바뀜)`}>
+            {agentName} <code>{(session.claude_session_id || (agy ? '첫 입력 전' : '')).slice(0, 8)}</code>
           </span>
           <span title="세션 고유 키 (훅 폴더 이름)">
             id <code>{session.id.slice(0, 8)}</code>
@@ -178,8 +180,14 @@ export function SessionView({
                 </dd>
               </>
             )}
-            <dt>claude 세션 ID</dt>
-            <dd><code>{session.claude_session_id ?? '-'}</code> <span className="muted small">(/clear 하면 바뀜)</span></dd>
+            {!sdk && (
+              <>
+                <dt>에이전트</dt>
+                <dd>{agy ? 'Antigravity CLI (agy)' : 'Claude Code'}</dd>
+              </>
+            )}
+            <dt>{agy ? 'agy 대화 ID' : 'claude 세션 ID'}</dt>
+            <dd><code>{session.claude_session_id || '-'}</code> <span className="muted small">(/clear 하면 바뀜{agy ? ', 첫 입력 때 정해짐' : ''})</span></dd>
             <dt>작업 폴더</dt>
             <dd><code>{session.cwd}</code></dd>
             <dt>만든 세션</dt>
@@ -197,7 +205,7 @@ export function SessionView({
             <dd><code>{session.transcript_path ?? '-'}</code></dd>
             {!sdk && (
               <>
-                <dt>claude 추가 인자</dt>
+                <dt>{agentName} 추가 인자</dt>
                 <dd>{session.claude_args.length ? <code>{session.claude_args.join(' ')}</code> : <span className="muted">없음</span>}</dd>
               </>
             )}
@@ -225,7 +233,7 @@ export function SessionView({
             </>
           )}
           {!sdk && !session.alive && (
-            <button className="ghost small" onClick={() => restart(true).catch(() => {})} title="tmux 를 다시 띄우고 같은 claude 대화를 이어감 (cardinal revive)">
+            <button className="ghost small" onClick={() => restart(true).catch(() => {})} title={`tmux 를 다시 띄우고 같은 ${agentName} 대화를 이어감 (cardinal revive)`}>
               다시 시작
             </button>
           )}

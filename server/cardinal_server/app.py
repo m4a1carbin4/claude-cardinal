@@ -179,6 +179,7 @@ class SessionIn(BaseModel):
     args: list[str] = Field(default_factory=list)  # claude 추가 인자 (tmux)
     routes: list[RouteIn] = Field(default_factory=list)
     backend: Literal["tmux", "sdk"] | None = None  # 없으면 서버 기본 (--sdk 면 sdk)
+    agent: Literal["claude", "agy"] = "claude"  # tmux 세션 안 에이전트 CLI (agy = Antigravity CLI). sdk 는 claude 만
     sdk: SdkOptionsIn | None = None
 
 
@@ -501,7 +502,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sdk_opts = check_sdk_options(body.sdk or SdkOptionsIn()) if backend == "sdk" else None
         try:
             row = await sessions.create(name=body.name, role=body.role, prompt=body.prompt, cwd=body.cwd,
-                                        backend=backend, sdk=sdk_opts, trust=body.trust, args=body.args)
+                                        backend=backend, sdk=sdk_opts, trust=body.trust, args=body.args,
+                                        agent=body.agent)
         except SessionError as e:
             raise sess_err(e)
         routes = [db.add_route(row["id"], r.model_dump()) for r in body.routes]

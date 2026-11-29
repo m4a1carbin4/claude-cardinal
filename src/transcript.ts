@@ -8,6 +8,7 @@
 //   Esc 중단                "[Request interrupted by user]" / "… for tool use]" (origin 없음) → 진행 중이던 턴이 중단으로 끝남
 //   /clear, /compact 명령 줄, 압축 요약, 명령 출력 (origin 없음) → 무시
 import fs from 'node:fs';
+import { isAgyRecord, parseTurns as parseAgyTurns } from './agy.js';
 
 export interface ToolCall {
   name: string;
@@ -59,6 +60,13 @@ export function readTurns(file: string): Turn[] {
     raw = fs.readFileSync(file, 'utf8');
   } catch {
     return [];
+  }
+  // Antigravity(agy) 트랜스크립트는 형식이 달라서 agy.ts 파서로 (첫 줄 모양으로 구분)
+  const first = raw.slice(0, raw.indexOf('\n') >>> 0);
+  try {
+    if (isAgyRecord(JSON.parse(first))) return parseAgyTurns(raw);
+  } catch {
+    // 첫 줄이 아직 덜 쓰였거나 빈 파일
   }
   const hasOrigin = raw.includes('"origin":{"kind"');
 

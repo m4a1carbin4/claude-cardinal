@@ -328,6 +328,7 @@ a.dl { color: var(--accent); font-size: 0.85rem; }
 
 /* SDK 세션 */
 .role.sdk { background: var(--busy-bg); color: var(--busy); }
+.role.agy { background: var(--info-bg); color: var(--info); }
 button.badge.as-link { border: none; cursor: pointer; padding: 1px 8px; }
 .backend-pick { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 .backend-pick label.check { align-items: flex-start; }

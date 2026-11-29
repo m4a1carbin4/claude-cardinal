@@ -4,12 +4,15 @@ import { reply } from './reply.js';
 import * as session from './session.js';
 import type { SessionStatus } from './session.js';
 
-const HELP = `cardinal — tmux + Claude Code 세션 제어
+const HELP = `cardinal — tmux + Claude Code / Antigravity CLI 세션 제어
 
-  cardinal new <name> [--role worker|master] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- <claude 인자...>]
+  cardinal new <name> [--role worker|master] [--agent claude|agy] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp]
+             [-- <에이전트 CLI 인자...>]
+                                             --agent: 세션 안에서 돌릴 에이전트. 기본 claude, agy = Antigravity CLI
+                                                      (docs/session-system.md "Antigravity 세션")
                                              --cwd: 작업 폴더. 없으면 카디널 세션(마스터) 안에서 부른 경우 그 세션의 폴더,
                                                     아니면 $CARDINAL_WORKSPACE. 처음 쓰는 폴더는 신뢰 다이얼로그가 뜸
-                                             --trust: 그 다이얼로그를 자동으로 수락
+                                             --trust: 그 다이얼로그를 자동으로 수락 (agy 는 그 세션에서만 신뢰 목록에 넣어 안 뜨게)
                                              카디널 서버가 떠 있으면 세션에 카디널 MCP(mcp__cardinal__*)를 붙이고 모델은 그것만 씀
                                              (--no-mcp: 안 붙이고 모델도 CLI 를 쓰게)
   cardinal ls [--json]                       세션 목록 + 상태
@@ -61,7 +64,7 @@ function printTable(list: SessionStatus[]) {
   if (!list.length) return console.log('(세션 없음)');
   const rows = list.map((s) => [
     s.name,
-    s.role,
+    s.role + (s.agent === 'agy' ? '/agy' : ''),
     s.state + (s.state === 'busy' && s.tool ? `:${s.tool}` : ''),
     ago(s.stateAt),
   ]);
@@ -75,7 +78,8 @@ function printStatus(s: SessionStatus) {
   console.log(`  cwd:     ${s.cwd}`);
   if (s.parent) console.log(`  parent:  ${s.parent.name} (${s.parent.instanceId.slice(0, 8)})`);
   console.log(`  tmux:    ${s.tmux} ${s.alive ? '' : '(죽음)'}`);
-  console.log(`  claude:  ${s.claudeSessionId}`);
+  if (s.agent === 'agy') console.log(`  agy:     ${s.currentClaudeSessionId || '(첫 입력 전, 대화 ID 없음)'}`);
+  else console.log(`  claude:  ${s.claudeSessionId}`);
   if (s.detail) console.log(`  detail:  ${s.detail}`);
 }
 
@@ -92,7 +96,8 @@ function printReport(r: session.Report, withTools: boolean) {
   const s = r.status;
   const tool = r.phase === 'working' && s.tool ? ` · ${s.tool}` : '';
   console.log(`${s.name}  [${s.role}]  ${PHASE_LABEL[r.phase]} (${s.state}${tool})  ${ago(s.stateAt)} 전`);
-  console.log(`  tmux: ${s.alive ? '살아있음' : '없음'}  ·  claude: ${s.claudeSessionId}`);
+  const conv = s.agent === 'agy' ? `agy: ${s.currentClaudeSessionId || '-'}` : `claude: ${s.claudeSessionId}`;
+  console.log(`  tmux: ${s.alive ? '살아있음' : '없음'}  ·  ${conv}`);
   if (r.phase === 'waiting' && s.detail) console.log(`  대기 사유: ${s.detail}`);
 
   const t = r.turn;
@@ -120,6 +125,7 @@ async function main() {
     allowPositionals: true,
     options: {
       role: { type: 'string' },
+      agent: { type: 'string' },
       tools: { type: 'boolean' },
       prompt: { type: 'string' },
       cwd: { type: 'string' },
@@ -145,6 +151,8 @@ async function main() {
     case 'new': {
       const role = (o.role ?? 'worker') as 'worker' | 'master';
       if (role !== 'worker' && role !== 'master') fail('--role 은 worker 또는 master');
+      const agent = (o.agent ?? 'claude') as 'claude' | 'agy';
+      if (agent !== 'claude' && agent !== 'agy') fail('--agent 는 claude 또는 agy');
       const meta = await session.createSession({
         name: need(),
         role,
@@ -153,6 +161,7 @@ async function main() {
         cwd: o.cwd,
         trust: o.trust,
         noMcp: o['no-mcp'],
+        agent,
       });
       if (o.wait) {
         // 초기 프롬프트 있으면 첫 턴이 끝날 때(Stop)까지, 없으면 뜰 때(SessionStart)까지
@@ -162,11 +171,12 @@ async function main() {
         });
         o.json ? console.log(JSON.stringify(st, null, 2)) : printStatus(st);
         // 신뢰 다이얼로그에서 멈춤: 기다려도 안 풀리니 바로 알려주고 실패로
-        if (st.trustPrompt) fail(`${meta.name}: 작업 폴더 신뢰 다이얼로그 대기 중. cardinal keys ${meta.name} Down Enter 로 넘기거나 다음부터 --trust`);
+        if (st.trustPrompt)
+          fail(`${meta.name}: 작업 폴더 신뢰 다이얼로그 대기 중. cardinal keys ${meta.name} ${agent === 'agy' ? 'Enter' : 'Down Enter'} 로 넘기거나 다음부터 --trust`);
       } else if (o.json) console.log(JSON.stringify(await session.getStatus(meta.name), null, 2));
       else
         console.log(
-          `created ${meta.name} (tmux: ${meta.tmux}, claude: ${meta.claudeSessionId}, cwd: ${meta.cwd}` +
+          `created ${meta.name} (tmux: ${meta.tmux}, ${agent === 'agy' ? 'agy' : `claude: ${meta.claudeSessionId}`}, cwd: ${meta.cwd}` +
             (meta.parent ? `, 만든 세션: ${meta.parent.name}` : '') +
             ')',
         );
@@ -263,7 +273,8 @@ async function main() {
     case 'revive': {
       if (!o.all) {
         const r = await session.reviveSession(need());
-        console.log(o.json ? JSON.stringify(r) : `${r.name}: 다시 띄움 (${r.resumed ? '대화 이어서' : '새 대화'}, claude ${r.claudeSessionId})`);
+        const conv = r.agent === 'agy' ? `agy ${r.claudeSessionId || '-'}` : `claude ${r.claudeSessionId}`;
+        console.log(o.json ? JSON.stringify(r) : `${r.name}: 다시 띄움 (${r.resumed ? '대화 이어서' : '새 대화'}, ${conv})`);
         break;
       }
       // 하나가 실패해도 나머지는 계속

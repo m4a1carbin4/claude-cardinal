@@ -116,6 +116,39 @@ async def footer_shows_busy(tmux_name: str) -> bool | None:
     return bool(_BUSY_HINT.search("\n".join(tail)))
 
 
+# ---- Antigravity CLI(agy) 세션 화면 판정 (CLI src/session.ts agyStarting / agyDialog 와 같은 규칙) ----
+# agy 는 뜰 때 훅이 없고(SessionStart 는 첫 입력 때) 승인 대기 훅도 없어서 화면으로 봄. CLI 는 조회할 때 state.json 에 적지만
+# 아무도 CLI 를 안 부르면 DB/웹 UI 가 따라가지 못하니 수집할 때도 봄 (DB만, 파일은 안 건드림)
+_AGY_READY = re.compile(r"\? for shortcuts")
+_AGY_TRUST = re.compile(r"trust the contents of this project", re.I)
+_AGY_DIALOG = re.compile(r"↑/↓ Navigate")
+_AGY_PERMISSION = re.compile(r"Requesting permission for:\s*\n\s*(.+)")
+
+
+async def agy_screen(tmux_name: str, state: dict | None) -> dict | None:
+    st = (state or {}).get("state", "starting")
+    if st not in ("starting", "busy", "waiting"):
+        return state
+    screen = await _tmux_out("capture-pane", "-p", "-t", f"={tmux_name}:")
+    if screen is None:
+        return state
+    tail = [l for l in screen.split("\n") if l.strip()]
+    if st == "starting":
+        if _AGY_TRUST.search(screen):
+            return {**(state or {}), "state": "starting", "detail": "신뢰 다이얼로그 대기 (cardinal keys <이름> Enter)"}
+        if _AGY_READY.search("\n".join(tail[-3:])):
+            return {**(state or {}), "state": "idle", "event": "Ready"}
+        return state
+    is_open = bool(_AGY_DIALOG.search("\n".join(tail[-4:])))
+    if is_open and st == "busy":
+        m = _AGY_PERMISSION.search(screen)
+        return {**state, "state": "waiting", "event": "Dialog",
+                "detail": f"승인 대기: {m.group(1).strip()[:200]}" if m else "선택 대기 (화면 확인)"}
+    if not is_open and st == "waiting" and state.get("event") == "Dialog":
+        return {**state, "state": "busy", "event": "DialogClosed", "detail": None}
+    return state
+
+
 def apply_interrupt(state: dict | None) -> dict | None:
     if not state or state.get("state") not in ("busy", "waiting"):
         return state
@@ -199,6 +232,8 @@ class Ingestor:
                 is_alive = meta["tmux"] in alive
                 state = apply_interrupt(_read_json(hdir / "state.json"))
                 if is_alive:
+                    if meta.get("agent") == "agy":
+                        state = await agy_screen(meta["tmux"], state)
                     state = await self._screen_interrupt(sid, meta["tmux"], state)
                 self.db.upsert_session(meta, state, is_alive)
                 self._tail_events(sid, hdir / "events.jsonl")

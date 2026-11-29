@@ -2,7 +2,7 @@
 
 [한국어](session-system.md)
 
-Groundwork before Cardinal proper. One Claude Code session = one tmux session, driven from the CLI, a WebSocket server, or another Claude session.
+Groundwork before Cardinal proper. One Claude Code session = one tmux session (Antigravity CLI with `--agent agy`, [below](#antigravity-sessions-agy)), driven from the CLI, a WebSocket server, or another Claude session.
 
 ## Overview
 
@@ -34,7 +34,10 @@ The CLI talks to tmux and the state files directly; no server needed. The server
 | `src/store.ts` | Read/write session record files |
 | `src/hook.ts` | Claude Code hook. Turns hook events into session state |
 | `src/session.ts` | Create, status, send/keys/wait, report, kill |
-| `src/transcript.ts` | Parses the transcript (jsonl) into turns |
+| `src/transcript.ts` | Parses the transcript (jsonl) into turns (agy files go to `agy.ts`) |
+| `src/agy.ts` | [Antigravity sessions](#antigravity-sessions-agy): Cardinal plugin, `--settings`, screen checks, transcript parser |
+| `src/agy-hook.ts` | agy hook (called by the plugin). Updates state from events, injects the Cardinal instructions at the first input |
+| `src/agy-mcp.ts` | Cardinal MCP bridge for agy (stdio ⇄ server Streamable HTTP) |
 | `src/reply.ts` | `cardinal reply` (reply to a channel event via the server) |
 | `src/cli.ts` | The `cardinal` command |
 | `bin/cardinal` | CLI wrapper script |
@@ -260,10 +263,113 @@ When the tmux session disappears (reboot, tmux server exit), claude ends with it
 
 A tmux server started under launchd detaches (parent PID 1, its own process group), so it survives server restarts (checked).
 
+## Antigravity sessions (agy)
+
+`cardinal new <name> --agent agy` runs **Google Antigravity CLI (`agy`)** inside tmux instead of Claude Code. The default is `--agent claude`, so nothing changes unless you pass it. The server, web UI and MCP `session_new` accept `agent` too (tmux backend only; SDK stays claude). Tested with agy 1.5.19. agy must already be logged in; if it asks for OAuth, handle it with `cardinal attach`.
+
+```
+cardinal new a1 --agent agy --trust --prompt "..." --wait   # args after -- go to agy (e.g. -- --model gemini-4-neon-high)
+cardinal send a1 "..." --wait / report / last / keys / screen / kill / revive   # same as claude sessions
+```
+
+agy offers few per-session knobs: hooks and MCP only come from config files, and you can't choose the conversation ID up front. So Cardinal adapts as described below. Code: `src/agy.ts` (plugin, settings, transcript), `src/agy-hook.ts` (hook), `src/agy-mcp.ts` (MCP bridge).
+
+### Launch
+
+```
+tmux … "exec env CARDINAL_SESSION=… CARDINAL_INSTANCE=… CARDINAL_HOME=… PATH=… \
+   CARDINAL_AGY_HOOK=<repo>/dist/agy-hook.js CARDINAL_NODE=<node> CARDINAL_HOOK_DIR=<hook dir> \
+   [CARDINAL_MCP_URL=<server>/mcp/<worker|master> CARDINAL_MCP_KEY=<HMAC>] \
+   'agy' ['--settings' '<JSON>'] ['--conversation' '<conversation id>'] [agy args… (server adds --add-dir=<drive>)] ['-i' '<first prompt>']"
+```
+
+- The working directory is tmux `-c` (agy has no `--cwd`). The web drive is passed with the same `--add-dir=<drive>` as claude.
+- `--settings` applies to that session only and is never saved. It replaces whole keys, so Cardinal passes **the user's own lists (`~/.gemini/antigravity-cli/settings.json`) plus Cardinal's entries**:
+  - `permissions.allow` + `mcp(cardinal_cardinal/*)`: Cardinal MCP tools run without approval.
+  - with `--trust` (and on revive), `trustedWorkspaces` + the working dir: no trust dialog, and nothing is written to the user's settings.
+- The first prompt (`--prompt`) goes through `-i` (agy takes no positional prompt).
+- agy fires no hook at startup. When the bottom line of the screen shows `? for shortcuts`, Cardinal records `idle` (event `Ready`). `new` waits up to 60s for that, and later status reads check again.
+
+### Hooks: the Cardinal plugin
+
+agy reads hooks only from `~/.gemini/config/hooks.json`, `<project>/.agents/hooks.json` and plugin `hooks.json` files. Hooks in `settings.json` or `--settings` are ignored, and no flag or env var moves the config dir. To avoid overwriting the user's global config or creating `.agents/` in the user's repo (the working dir), Cardinal uses **its own plugin**, `~/.gemini/config/plugins/cardinal/`. It is rewritten whenever an agy session starts and the content differs.
+
+- The content is fixed, whatever the install location. The hook command is `[ -n "$CARDINAL_AGY_HOOK" ] && exec "$CARDINAL_NODE" "$CARDINAL_AGY_HOOK"; exit 0`. **Only processes Cardinal started (with the tmux env) call the Cardinal hook.** An agy the user starts directly gets no output and exit 0, so it runs normally. Plugin hook processes inherit agy's environment (verified).
+- Other Cardinal installs (worktrees etc.) write identical content, so they don't clash. Each session calls the `CARDINAL_AGY_HOOK` path from its own env.
+- To remove it, delete the folder. It is recreated by the next agy session.
+
+Hook → state (measured, `src/agy-hook.ts`):
+
+| Event | State | Notes |
+| --- | --- | --- |
+| `SessionStart` | busy | Fires at the **first input of a new conversation**, not at launch (again after `/clear`). Records `conversationId` as `claudeSessionId` in state. Not fired when resuming with `--conversation` |
+| `PreInvocation` | busy | every model call; a turn starts at `invocationNum` 0 |
+| `PreToolUse` / `PostToolUse` | busy | ignored outside a turn (same rule as claude) |
+| `PostInvocation` | - | logged only |
+| `Stop` | idle | fires **once per turn** (`fullyIdle: true`, `terminationReason: NO_TOOL_CALL`); left alone when `fullyIdle: false` |
+
+- If a `PreToolUse` hook prints `{}`, **the tool call is denied**, because `decision` is required (measured). So the Cardinal hook prints nothing except on `SessionStart`.
+- **There is no approval-notification hook** (nothing like claude's `Notification`). Cardinal reads `waiting` from the screen instead. While busy, if the last 4 lines show the selection dialog hint (`↑/↓ Navigate`), the state becomes `waiting` (event `Dialog`, detail `승인 대기: <command>`, "awaiting approval"). If the dialog closes and no hook follows, it goes back to `busy`. The CLI writes this to state.json on read, and the server ingestor (`ingest.py agy_screen`) applies the same rule to the DB. agy's default auto mode auto-approves most commands, so these dialogs are rare. Verified with a command approval in accept-edits mode.
+- **Esc interrupt leaves no `Stop` and no transcript marker** (measured). While busy, the bottom line reads `esc to cancel`, so claude's screen rule works unchanged: if `esc to` is missing for over 3s, the turn counts as interrupted (`idle`/`Interrupted`). agy clears the input box on interrupt, so `restoredInput` isn't used.
+
+### Cardinal instructions (system prompt)
+
+agy has no `--append-system-prompt`, and rule files (`AGENTS.md`/`GEMINI.md`) only live in the working dir or globally under `~/.gemini/…`, so they can't differ per session. Instead, Cardinal writes `agy-prompt.md` into the hook dir at launch, and **the `SessionStart` hook injects it as an `injectSteps` system message**. It stays in the conversation history, so it survives a `--conversation` resume. After `/clear` it is injected again at the first input of the new conversation (verified). The text is claude's role prompt with the tool names adapted for agy.
+
+### Cardinal MCP: a stdio bridge
+
+agy also reads MCP only from config files (global, project or plugin). `mcpServers` in `--settings` fails with `unknown setting`, and `${VAR}` in a plugin MCP config is not expanded from the environment (measured: it requested the literal `${CARDINAL_MCP_URL}`). Per-session URLs and keys (`X-Cardinal-Instance`/`X-Cardinal-Key`) can't be set directly, so the plugin registers a **stdio MCP server `cardinal`**: a bridge (`bridge.mjs`, a copy of `dist/agy-mcp.js`).
+
+- The bridge forwards JSON-RPC to the Cardinal server's Streamable HTTP endpoint, using `CARDINAL_MCP_URL`/`CARDINAL_INSTANCE`/`CARDINAL_MCP_KEY` from the tmux env. It handles both JSON and SSE responses.
+- Without that env (agy outside Cardinal), it answers as an empty server with zero tools.
+- Cardinal MCP is stateless, so **after a server restart the next call simply works**. There's no need for `/mcp reconnect` as with claude; `mcp-reconnect` succeeds immediately for agy sessions. If the given URL can't be reached, the bridge retries once with the URL in `server.json`.
+- agy names the server `<plugin>_<server>` = `cardinal_cardinal`. The model calls `call_mcp_tool(ServerName=cardinal_cardinal, ToolName=…)`. `timeoutSeconds: 3700` covers the long-waiting tools.
+
+### Transcript
+
+`~/.gemini/antigravity-cli/brain/<conversation id>/.system_generated/logs/transcript.jsonl`, one line per step. The format is undocumented; the following was measured:
+
+```
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"…","content":"<USER_REQUEST>\nprompt\n</USER_REQUEST>\n<ADDITIONAL_METADATA>…"}
+{"type":"SYSTEM_MESSAGE","source":"SYSTEM_SDK",…}                 ← e.g. the hook-injected instructions
+{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"answer","tool_calls":[{"name":"run_command","args":{…}}]}
+{"type":"GENERIC","source":"MODEL","content":"tool output…"}
+```
+
+- A turn runs from a `USER_INPUT` (source `USER_EXPLICIT`) to the next human input.
+- The response is the `content` of the `PLANNER_RESPONSE` steps.
+- Tools come from `tool_calls`. The arg values are JSON strings wrapped once more, and are unwrapped for display.
+- A turn is complete when it ends with a `DONE` response that has no tool calls.
+
+`transcript.ts readTurns` recognises agy files by the first line (`step_index`) and hands them to `agy.ts parseTurns`, so `report`/`last`/`send --wait` work unchanged. The hook's `transcriptPath` is `transcript_full.jsonl`, and that is what ends up in state. Cardinal itself locates `transcript.jsonl` by conversation ID.
+
+### Revive
+
+`revive` runs `agy --conversation <id>` (same conversation) if the transcript of the last conversation ID seen by the hooks exists. If agy died before the first input, it starts fresh. The working dir is added to the trusted list, since it was trusted before.
+
+### Verified / limitations
+
+Verified (agy 1.5.19, temporary server with a separate `CARDINAL_HOME`, port 17878):
+- CLI `new --agent agy --trust` → `idle` (Ready); `send --wait` → `busy` → `idle`, with the answer and tool list in `report`/`last`; `new --prompt --wait` (`-i`).
+- The Cardinal instructions arrive (the model knows its session name and role), and Cardinal MCP tools run without approval (`session_list`, `drive_read`).
+- An agy master created via the API used `session_new` to make a worker. The worker inherited agy without `agent` being passed, and the master got its answer with `wait=true`.
+- MCP calls work after a server restart without reconnecting.
+- Esc interrupt → `Interrupted` (in both the CLI and the server ingestor). Command approval dialog → `waiting`, then `idle` after approval (both).
+- Trust dialog: in a new folder without `--trust` → `starting` + `trustPrompt`, and `new --wait` fails immediately with the hint.
+- Killing tmux, then `revive` → same conversation via `--conversation` (the model remembered the first question). `/clear` → a new conversation ID, and the instructions are injected again. `kill`/`kill --purge`.
+
+Limitations / differences:
+- There is no conversation ID before the first input (`claudeSessionId` is an empty string). If agy dies before then, revive starts a new conversation.
+- `waiting` comes from the screen, so changed dialog text could break it. Questions to the human that show the same hint would also count as `waiting` (unverified).
+- Slash commands such as `/clear` fire no hooks, so `send` warns it saw no acceptance signal (the command does go through).
+- Pressing Ctrl+C twice while idle quits agy. Use `cardinal keys <name> Escape` to interrupt.
+- Whether agy uses the Cardinal MCP server's `instructions` is unverified. The instructions are injected separately through the SessionStart system message.
+- Conversations created during testing stay in agy's `/resume` list (clean up with `agy conversations`).
+
 ## CLI
 
 ```
-cardinal new <name> [--role worker|master] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude args...]
+cardinal new <name> [--role worker|master] [--agent claude|agy] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude/agy args...]
 cardinal ls [--json]
 cardinal status <name> [--json]
 cardinal send <name> <text|-> [--wait] [--timeout SEC] [--no-enter] [--force]
