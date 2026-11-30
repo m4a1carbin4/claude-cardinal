@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { reply } from './reply.js';
+import { history, reply } from './reply.js';
 import * as session from './session.js';
 import type { SessionStatus } from './session.js';
 
@@ -34,6 +34,8 @@ const HELP = `cardinal — tmux + Claude Code / Antigravity CLI 세션 제어
                                              카디널 서버는 뜰 때 알아서 --all 을 부름
   cardinal reply <event-id> <text|-> [--file PATH]...
                                              외부 채널 이벤트에 답장 (카디널 서버 필요). 파일은 최대 10개, 각 10MB
+  cardinal history <event-id> [n]            이벤트가 온 채널의 이전 대화를 한 번에 n개 (JSON). 상한은 그 이벤트를 넘긴 라우트의
+                                             history 설정 (꺼져 있으면 못 불러옴)
 
 new/send/kill 은 --json 주면 결과를 JSON으로 출력.
 서버(웹소켓, 디스코드 채널, DB)는 server/ 의 Python 서비스로 분리됨.
@@ -296,6 +298,13 @@ async function main() {
       const text = p[1] === '-' ? await readStdin() : p.slice(1).join(' ');
       const r = await reply(eventId, text, o.file ?? []);
       console.log(o.json ? JSON.stringify(r, null, 2) : `sent reply to ${eventId}`);
+      break;
+    }
+    case 'history': {
+      const eventId = need('<event-id>');
+      const n = p[1] === undefined ? undefined : Number(p[1]);
+      if (n !== undefined && (!Number.isInteger(n) || n < 1)) throw new Error('n 은 1 이상의 정수');
+      console.log(JSON.stringify(await history(eventId, n), null, 2));
       break;
     }
     case undefined:

@@ -13,6 +13,7 @@ export interface Route {
   match: 'prefix' | 'contains' | 'regex' | 'mention';
   auto_reply: boolean;
   allow_bots: boolean;
+  history: number;
   enabled: boolean;
   created_at: string;
 }
@@ -287,6 +288,7 @@ export interface RouteInput {
   match: Route['match'];
   auto_reply: boolean;
   allow_bots: boolean;
+  history: number;
 }
 
 export interface CreateInput {

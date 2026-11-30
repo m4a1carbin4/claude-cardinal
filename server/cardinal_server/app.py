@@ -120,6 +120,7 @@ class RouteIn(BaseModel):
     match: Literal["prefix", "contains", "regex", "mention"] = "prefix"
     auto_reply: bool = False
     allow_bots: bool = False  # 다른 봇·앱(알림 연동 등)이 보낸 메시지도 받음
+    history: int = Field(0, ge=0, le=100)  # 에이전트가 한 번에 불러올 수 있는 지난 이벤트 수 상한 (0 = 못 불러옴)
 
 
 PermissionModeT = Literal["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"]
@@ -693,6 +694,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             InboundMessage(platform="local", content=body.content, channel_id=body.channel,
                            channel_name=body.channel, author=body.author, mentions_bot=body.mentions_bot)
         )
+
+    @app.get("/api/events/{event_id}/history", dependencies=api)
+    async def event_history(event_id: str, session: str, n: int | None = None):
+        """이벤트가 속한 채널의 이전 대화 n개. session 은 이 이벤트를 받은 세션 (상한은 그 라우트의 history)"""
+        row = db.session_by_name(session)
+        try:
+            return router.history(event_id, row["id"] if row else None, n)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
 
     @app.post("/api/events/{event_id}/reply", dependencies=api)
     async def reply(event_id: str, text: str = Form(""), session: str = Form(""),

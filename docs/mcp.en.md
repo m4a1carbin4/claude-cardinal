@@ -62,11 +62,22 @@ A: [cardinal:msg msg_cd34…] B → you · result for msg_ab12… ...
 - **tmux sessions** use it the same way when attached to the Cardinal MCP (created while the server was up). A session without MCP can receive but can't reply on the channel.
 - **Records / watching**: DB tables `bus_messages` / `bus_deliveries`; `GET /api/bus?session=&thread=&limit=`; live on `/ws/channel` (`{"type":"bus","message":…}`, `{"type":"bus_delivery","msg_id","session","status","error"}`).
 
+## Channel event history (`event_history`)
+
+An external channel (Discord, Slack, local) event arrives as a single `[cardinal:event <ID>]`. When the agent needs context it can load **several earlier events in one call**.
+
+- **Route option `history`** (0–100, default 0 = cannot load): the most events the agent may load **at once** for events received through this route. Set per route (web UI route form "이전 대화 불러오기 (최대 개수)", `route_add(history=…)`, `POST …/routes {"history": N}`)
+- Event messages delivered by a route with the option on get an `이전 대화: …` line (tool name and the cap). History is **not attached automatically**; it is loaded on demand so the input doesn't bloat
+- `event_history(event_id, n?)`: `n` defaults to and is capped by the route's `history`. Returns the `n` events from the **same channel** (platform + channel ID) that arrived **before** that event, oldest first, with the replies sent to each (`replies`) and attachment paths. Event and reply texts are clipped to 2000 characters each
+- Not allowed if that event was never delivered to this session, the delivering route has `history` 0, or the route was deleted
+- tmux sessions without MCP use `cardinal history <event-id> [n]` (CLI, JSON output); REST is `GET /api/events/<id>/history?session=<name>&n=<N>`
+
 ## Tools
 
 | Tool | Worker | Master | What it does |
 | --- | :-: | :-: | --- |
 | `reply(event_id, text, files[])` | ✓ | ✓ | reply to a channel event. files may be relative to the working dir; max 10, 10MB each |
+| `event_history(event_id, n?)` | ✓ | ✓ | load the channel's **earlier conversation, n events at once** (oldest first, with the replies sent to each). The cap is the `history` option of the route that delivered the event → [Channel event history](#channel-event-history-event_history) |
 | `session_list()` | ✓ | ✓ | session list (name, role, backend, state, working dir, creator) |
 | `channel_post(to, text, reply_to?, kind?)` | ✓ | ✓ | post to the **default session-to-session channel**. Non-blocking (returns right away). `to` is one or more session names; masters/admin can broadcast with `"*"` → [session channel](#session-channel-default-shared-channel) |
 | `channel_read(limit?, thread?)` | ✓ | ✓ | messages I sent or received (oldest first), plus delivery results for the ones I sent |
