@@ -25,6 +25,8 @@ class InboundMessage:
     message_id: str | None = None
     author: str | None = None
     mentions_bot: bool = False
+    ts: str | None = None  # 이 메시지 자신의 플랫폼 ID/시각 (슬랙 ts). 이전 대화를 플랫폼에서 직접 가져올 때 기준
+    thread_id: str | None = None  # 스레드 안 메시지면 그 스레드 (슬랙 thread_ts)
     from_bot: bool = False  # 다른 봇·앱이 보낸 메시지. allow_bots 라우트에만 맞음
     attachments: list[InboundAttachment] = field(default_factory=list)
 
@@ -49,6 +51,9 @@ class Adapter(Protocol):
     async def send_reply(self, event: dict, text: str, files: list[OutboundFile]) -> list[str]:
         """event(channel_events 행)에 답장. 보낸 메시지 ID 목록 반환"""
         ...
+
+    # 선택: 플랫폼에서 이전 대화를 직접 가져옴 (없으면 카디널 DB 기록만). slack 만 구현
+    # async def history(self, event: dict, n: int, scope: str) -> list[dict]: ...
 
 
 def split_text(text: str, limit: int) -> list[str]:

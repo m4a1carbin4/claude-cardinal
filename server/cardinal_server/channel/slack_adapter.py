@@ -8,6 +8,7 @@ import asyncio
 import logging
 import re
 from collections import OrderedDict
+from datetime import datetime, timezone
 
 import aiohttp
 from slack_sdk.errors import SlackApiError
@@ -142,6 +143,8 @@ class SlackAdapter:
             channel_id=channel,
             channel_name="dm" if im else await self._channel_name(channel),
             guild=self.team,
+            ts=ts,
+            thread_id=e.get("thread_ts"),
             # 답장할 자리(스레드 ts): 스레드 안이면 그 스레드, 채널이면 이 메시지에 스레드로, DM 은 스레드 없이
             message_id=e.get("thread_ts") or (None if im else ts),
             author=await self._author(e),
@@ -203,6 +206,54 @@ class SlackAdapter:
 
         return InboundAttachment(filename=f.get("name") or f.get("id") or "file", size=f.get("size"),
                                  content_type=f.get("mimetype"), url=f.get("permalink") or url, read=read)
+
+    # ---------- 이전 대화 (슬랙에서 직접) ----------
+
+    async def _history_item(self, m: dict) -> dict | None:
+        """슬랙 메시지 하나 → 이력 항목. 입장·삭제 같은 건 None"""
+        if m.get("subtype") not in _SUBTYPES:
+            return None
+        mine = m.get("user") == self.bot_user_id or (self.bot_id is not None and m.get("bot_id") == self.bot_id)
+        ts = m.get("ts") or ""
+        try:
+            at = datetime.fromtimestamp(float(ts), timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        except ValueError:
+            at = ts
+        item = {"id": ts, "at": at, "author": "나(카디널 봇)" if mine else await self._author(m),
+                "text": plain_text(message_text(m))}
+        if mine:
+            item["from_me"] = True
+        files = [f.get("permalink") or f.get("url_private") for f in m.get("files") or [] if f.get("mode") != "tombstone"]
+        if files:
+            item["attachments"] = files
+        return item
+
+    async def history(self, event: dict, n: int, scope: str = "auto") -> list[dict]:
+        """이 이벤트보다 먼저 온 메시지 n개 (오래된 것부터). scope: thread (스레드 안) | channel (채널 본문) |
+        auto (스레드 안 이벤트면 thread, 아니면 channel). 슬랙 API 오류는 그대로 던짐 (부르는 쪽이 DB 기록으로 대신함)"""
+        channel, ts, thread = event["channel_id"], event.get("source_ts"), event.get("thread_ts")
+        if not ts:
+            raise ValueError("이 이벤트엔 슬랙 메시지 시각이 없음 (이전 버전에서 받은 것)")
+        if scope == "thread" and not thread:
+            raise ValueError("스레드 안 메시지가 아님")
+        in_thread = bool(thread) and scope in ("auto", "thread")
+        fetch = min(max(n * 2, n + 5), 200)  # 입장 같은 건 걸러지니 조금 더 받음
+        if in_thread:
+            # 스레드는 오래된 것부터 오고 latest 로 자르면 앞쪽만 와서, 현재 메시지까지 전부 받아 뒤에서 n개
+            msgs, cursor = [], None
+            while True:
+                r = await self.web.conversations_replies(channel=channel, ts=thread, latest=ts, inclusive=False,
+                                                         limit=200, cursor=cursor)
+                msgs += r.get("messages") or []
+                cursor = (r.get("response_metadata") or {}).get("next_cursor")
+                if not cursor or len(msgs) > 1000:
+                    break
+            msgs = [m for m in msgs if m.get("ts") != ts][-fetch:]
+        else:
+            r = await self.web.conversations_history(channel=channel, latest=ts, inclusive=False, limit=fetch)
+            msgs = [m for m in (r.get("messages") or []) if m.get("ts") != ts][::-1]
+        items = [i for i in [await self._history_item(m) for m in msgs] if i]
+        return items[-n:]
 
     # ---------- 답장 ----------
 

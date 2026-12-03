@@ -198,7 +198,7 @@ class CardinalMcp:
                 "files: 첨부할 로컬 파일 경로 (작업 폴더 기준 상대 경로 가능, 최대 10개·각 10MB)"))
             srv.add_tool(self.event_history, name="event_history", description=(
                 "채널 이벤트([cardinal:event <ID>])가 온 채널의 이전 대화를 한 번에 여러 개 불러오기 (오래된 것부터, 각 이벤트에 나간 답장 포함). "
-                "n: 개수 (기본·최대 = 그 이벤트를 넘긴 라우트의 history 설정, 이벤트 메시지에 적혀 있음). 필요할 때만 쓰고 한 번에 필요한 만큼 가져옴"))
+                "n: 개수 (기본·최대 = 그 이벤트를 넘긴 라우트의 history 설정, 이벤트 메시지에 적혀 있음). scope: auto(기본: 스레드 안 이벤트면 그 스레드, 아니면 채널) | thread | channel (슬랙에서 직접 가져올 때). 필요할 때만 쓰고 한 번에 필요한 만큼 가져옴"))
             srv.add_tool(self.channel_post, name="channel_post", description=(
                 "세션끼리 쓰는 기본 채널에 메시지 보내기 (안 막힘: 보내고 바로 돌아옴, 상대가 끝나길 기다리지 않음). "
                 "to: 받을 세션 이름(들) (session_list 로 확인). 마스터·관리자는 \"*\" 로 살아있는 모든 세션에 방송. "
@@ -269,7 +269,7 @@ class CardinalMcp:
             "세션에 채널 라우트 추가. platform: discord|slack|local|*, channel: 채널 이름 또는 ID (없으면 아무 채널), "
             "match: prefix|contains|regex|mention, trigger: 없으면 모든 메시지 (mention 은 안 씀), "
             "auto_reply: 턴 끝나면 마지막 응답을 서버가 대신 답장, allow_bots: 다른 봇·웹훅 메시지도 받음, "
-            "history: 에이전트가 event_history 로 한 번에 불러올 수 있는 이전 이벤트 수 상한 (0=못 불러옴, 최대 100)"))
+            "history: 에이전트가 event_history 로 한 번에 불러올 수 있는 이전 이벤트 수 상한 (0=못 불러옴, 최대 100), history_source: slack(기본, 슬랙에서 직접·안 되면 db) | db(카디널 기록만)"))
         a.add_tool(self.route_delete, name="route_delete", description="채널 라우트 지우기 (route_list 의 id)")
         a.add_tool(self.server_status, name="server_status", description=(
             "서버 상태: 주소, SDK 모드, 채널(discord/slack/local) 연결 상태, 세션 수(살아있는/전체)"))
@@ -298,11 +298,11 @@ class CardinalMcp:
             raise ToolError(f"답장 실패: {e}")
         return f"답장 보냄 (reply {saved['id']})"
 
-    async def event_history(self, event_id: str, n: int | None = None, ctx: Context = None) -> str:
+    async def event_history(self, event_id: str, n: int | None = None, scope: str = "auto", ctx: Context = None) -> str:
         me = self._caller(ctx)
         try:
-            return _json(self.router.history(event_id, me["id"], n))
-        except (LookupError, PermissionError) as e:
+            return _json(await self.router.history(event_id, me["id"], n, scope))
+        except (LookupError, PermissionError, ValueError) as e:
             raise ToolError(str(e))
 
     async def channel_post(self, to: str | list[str], text: str, reply_to: str | None = None, kind: str | None = None,
@@ -539,7 +539,7 @@ class CardinalMcp:
 
     async def route_add(self, session: str, platform: str = "*", channel: str | None = None, trigger: str | None = None,
                         match: str = "prefix", auto_reply: bool = False, allow_bots: bool = False,
-                        history: int = 0, ctx: Context = None) -> str:
+                        history: int = 0, history_source: str = "slack", ctx: Context = None) -> str:
         self._caller(ctx)
         if platform not in ("discord", "slack", "local", "*"):
             raise ToolError("platform 은 discord, slack, local, * 중 하나")
@@ -547,9 +547,11 @@ class CardinalMcp:
             raise ToolError("match 는 prefix, contains, regex, mention 중 하나")
         if not 0 <= history <= 100:
             raise ToolError("history 는 0~100")
+        if history_source not in ("slack", "db"):
+            raise ToolError("history_source 는 slack 또는 db")
         r = self.db.add_route(self._session_id(session), {"platform": platform, "channel": channel, "trigger": trigger,
                                                          "match": match, "auto_reply": auto_reply, "allow_bots": allow_bots,
-                                                         "history": history})
+                                                         "history": history, "history_source": history_source})
         return _json(r)
 
     async def route_delete(self, route_id: int, ctx: Context = None) -> str:

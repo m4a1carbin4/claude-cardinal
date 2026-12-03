@@ -68,9 +68,15 @@ An external channel (Discord, Slack, local) event arrives as a single `[cardinal
 
 - **Route option `history`** (0–100, default 0 = cannot load): the most events the agent may load **at once** for events received through this route. Set per route (web UI route form "이전 대화 불러오기 (최대 개수)", `route_add(history=…)`, `POST …/routes {"history": N}`)
 - Event messages delivered by a route with the option on get an `이전 대화: …` line (tool name and the cap). History is **not attached automatically**; it is loaded on demand so the input doesn't bloat
-- `event_history(event_id, n?)`: `n` defaults to and is capped by the route's `history`. Returns the `n` events from the **same channel** (platform + channel ID) that arrived **before** that event, oldest first, with the replies sent to each (`replies`) and attachment paths. Event and reply texts are clipped to 2000 characters each
+- `event_history(event_id, n?, scope?)`: `n` defaults to and is capped by the route's `history`. Returns the `n` messages that came **before** that event, oldest first. Each text is clipped to 2000 characters
+- **Route option `history_source`** (default `slack`):
+  - `slack`: fetched **directly from Slack** (`conversations.history` / `conversations.replies`). Includes conversation from before the server connected, messages people posted, and the Cardinal bot's own (`from_me`). Needs the bot scopes `channels:history`, `groups:history`, `im:history`, `mpim:history` (in the default manifest). If that fails (missing scope, bot not in the channel, rate limit, …) it **falls back to Cardinal's records** and says why in `note`. `source` in the response tells `slack` from `db`
+  - `db`: only the events Cardinal stored (`channel_events`) plus the replies sent to each (`replies`), i.e. what it received while connected
+  - Platforms other than Slack (Discord, local) always use `db`
+- **`scope`** (when fetching from Slack): `auto` (default) = the earlier messages of the thread if the event is inside one, otherwise the channel body / `thread` / `channel`. The `db` source is always per channel
+- Slack events now store the message time (`source_ts`) and thread (`thread_ts`) when received. Events received before this feature have no time, so they fall back to `db`
 - Not allowed if that event was never delivered to this session, the delivering route has `history` 0, or the route was deleted
-- tmux sessions without MCP use `cardinal history <event-id> [n]` (CLI, JSON output); REST is `GET /api/events/<id>/history?session=<name>&n=<N>`
+- tmux sessions without MCP use `cardinal history <event-id> [n]` (CLI, JSON output); REST is `GET /api/events/<id>/history?session=<name>&n=<N>&scope=<auto|thread|channel>` (CLI: `--scope`)
 
 ## Tools
 

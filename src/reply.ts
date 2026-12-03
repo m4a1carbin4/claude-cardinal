@@ -56,10 +56,11 @@ export async function reply(eventId: string, text: string, files: string[]): Pro
 }
 
 // 이벤트가 온 채널의 이전 대화를 한 번에 n개 (카디널 서버가 라우트의 history 설정으로 상한을 정함)
-export async function history(eventId: string, n?: number): Promise<unknown> {
+export async function history(eventId: string, n?: number, scope?: string): Promise<unknown> {
   const { url, token } = serverInfo();
   const q = new URLSearchParams({ session: process.env.CARDINAL_SESSION ?? '' });
   if (n !== undefined) q.set('n', String(n));
+  if (scope) q.set('scope', scope);
   const res = await fetch(`${url}/api/events/${encodeURIComponent(eventId)}/history?${q}`, {
     headers: token ? { authorization: `Bearer ${token}` } : {},
   });

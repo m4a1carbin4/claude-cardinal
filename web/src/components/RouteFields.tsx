@@ -1,6 +1,6 @@
 import type { RouteInput } from '../types';
 
-export const emptyRoute = (): RouteInput => ({ platform: '*', channel: null, trigger: null, match: 'prefix', auto_reply: false, allow_bots: false, history: 0 });
+export const emptyRoute = (): RouteInput => ({ platform: '*', channel: null, trigger: null, match: 'prefix', auto_reply: false, allow_bots: false, history: 0, history_source: 'slack' });
 
 // 라우트 하나 입력 (채널명 + 트리거 + 매칭 방식 + 자동 답장 + 봇 메시지)
 export function RouteFields({ value, onChange }: { value: RouteInput; onChange: (r: RouteInput) => void }) {
@@ -55,6 +55,17 @@ export function RouteFields({ value, onChange }: { value: RouteInput; onChange: 
           value={value.history}
           onChange={(e) => set({ history: Math.max(0, Math.min(100, Math.floor(Number(e.target.value) || 0))) })}
         />
+      </label>
+      <label title="슬랙: 슬랙에서 직접 가져옴 (연결 전 대화·스레드 포함, 앱에 history 읽기 권한 필요, 안 되면 카디널 기록으로). 카디널 기록: 서버가 받아 둔 것만">
+        이전 대화 출처
+        <select
+          value={value.history_source}
+          disabled={value.history === 0}
+          onChange={(e) => set({ history_source: e.target.value as RouteInput['history_source'] })}
+        >
+          <option value="slack">플랫폼에서 직접 (슬랙)</option>
+          <option value="db">카디널 기록만</option>
+        </select>
       </label>
     </div>
   );

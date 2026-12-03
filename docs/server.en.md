@@ -490,7 +490,7 @@ Full DDL in `db.py:SCHEMA`. Column meanings:
 
 ### routes
 
-`(id, session_id, platform, channel, trigger, match, auto_reply, allow_bots, history, enabled, created_at)`. Actual rows from testing:
+`(id, session_id, platform, channel, trigger, match, auto_reply, allow_bots, history, history_source, enabled, created_at)`. Actual rows from testing:
 
 | id | session | platform | channel | trigger | match | auto_reply |
 | --- | --- | --- | --- | --- | --- | --- |

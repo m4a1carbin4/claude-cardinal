@@ -106,6 +106,10 @@ def _clip(s: str | None) -> str:
     return s if len(s) <= HISTORY_TEXT_CLAMP else s[:HISTORY_TEXT_CLAMP] + f"… (+{len(s) - HISTORY_TEXT_CLAMP}자)"
 
 
+def _clip_item(i: dict) -> dict:
+    return {**i, "text": _clip(i.get("text"))}
+
+
 def _history_item(e: dict) -> dict:
     item = {"id": e["id"], "at": e["received_at"], "author": clean(e.get("author")), "text": _clip(e.get("content"))}
     atts = e.get("attachments") or []
@@ -171,6 +175,8 @@ class Router:
             "content": msg.content,
             "attachments": [],
             "received_at": now(),
+            "source_ts": msg.ts,
+            "thread_ts": msg.thread_id,
         }
         self.db.add_channel_event(ev)
 
@@ -232,9 +238,10 @@ class Router:
 
     # ---------- 이전 대화 ----------
 
-    def history(self, event_id: str, session_id: str | None, n: int | None = None) -> dict:
-        """[cardinal:event] 가 속한 채널의 지난 이벤트를 한 번에 n개 (오래된 것부터).
-        상한은 이 세션에 이벤트를 넘긴 라우트의 history 옵션 (0 이면 안 줌). 못 주면 PermissionError"""
+    async def history(self, event_id: str, session_id: str | None, n: int | None = None, scope: str = "auto") -> dict:
+        """[cardinal:event] 가 속한 채널의 지난 대화를 한 번에 n개 (오래된 것부터).
+        상한은 이 세션에 이벤트를 넘긴 라우트의 history 옵션 (0 이면 안 줌). 못 주면 PermissionError.
+        라우트 history_source 가 slack 이고 플랫폼 어댑터가 지원하면 플랫폼에서 직접, 안 되면 카디널이 받아 둔 기록(db)으로"""
         ev = self.db.channel_event(event_id)
         if not ev:
             raise LookupError(f"모르는 이벤트: {event_id}")
@@ -244,9 +251,22 @@ class Router:
         cap = min(int(d.get("route_history") or 0), MAX_HISTORY)
         if cap <= 0:
             raise PermissionError("이 이벤트를 넘긴 라우트에 이전 대화(history) 옵션이 꺼져 있음")
+        if scope not in ("auto", "thread", "channel"):
+            raise ValueError("scope 는 auto, thread, channel 중 하나")
         n = cap if n is None else max(1, min(int(n), cap))
+        out: dict[str, Any] = {"event_id": event_id, "limit": cap}
+        adapter = self.adapters.get(ev["platform"])
+        if d.get("route_history_source") != "db" and adapter is not None and hasattr(adapter, "history"):
+            try:
+                items = await adapter.history(ev, n, scope)
+                return {**out, "source": ev["platform"], "scope": scope, "count": len(items), "events": [_clip_item(i) for i in items]}
+            except Exception as e:
+                # 권한(missing_scope)·채널에 없음·호출 제한 등. 기록으로 대신하되 이유를 알려 줌
+                why = getattr(getattr(e, "response", None), "get", lambda *_: None)("error") or str(e)
+                log.warning("플랫폼 이전 대화 실패 %s: %s → 기록으로 대신", event_id, why)
+                out["note"] = f"{ev['platform']} 에서 직접 못 가져와서 카디널이 받아 둔 기록으로 대신함 ({why})"
         events = self.db.event_history(ev, n)
-        return {"event_id": event_id, "limit": cap, "count": len(events), "events": [_history_item(e) for e in events]}
+        return {**out, "source": "db", "count": len(events), "events": [_history_item(e) for e in events]}
 
     # ---------- 답장 ----------
 

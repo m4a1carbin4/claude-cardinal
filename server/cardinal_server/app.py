@@ -121,6 +121,7 @@ class RouteIn(BaseModel):
     auto_reply: bool = False
     allow_bots: bool = False  # 다른 봇·앱(알림 연동 등)이 보낸 메시지도 받음
     history: int = Field(0, ge=0, le=100)  # 에이전트가 한 번에 불러올 수 있는 지난 이벤트 수 상한 (0 = 못 불러옴)
+    history_source: Literal["slack", "db"] = "slack"  # 이전 대화를 플랫폼(슬랙)에서 직접 (안 되면 db) | 카디널 기록만
 
 
 PermissionModeT = Literal["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"]
@@ -696,13 +697,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/events/{event_id}/history", dependencies=api)
-    async def event_history(event_id: str, session: str, n: int | None = None):
+    async def event_history(event_id: str, session: str, n: int | None = None, scope: str = "auto"):
         """이벤트가 속한 채널의 이전 대화 n개. session 은 이 이벤트를 받은 세션 (상한은 그 라우트의 history)"""
         row = db.session_by_name(session)
         try:
-            return router.history(event_id, row["id"] if row else None, n)
+            return await router.history(event_id, row["id"] if row else None, n, scope)
         except LookupError as e:
             raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         except PermissionError as e:
             raise HTTPException(403, str(e))
 
