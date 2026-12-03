@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS routes (           -- 어떤 채널 이벤트를 어�
   match       TEXT NOT NULL DEFAULT 'prefix',   -- prefix | contains | regex | mention
   auto_reply  INTEGER NOT NULL DEFAULT 0,       -- 1이면 턴 끝나고 마지막 응답을 서버가 대신 답장
   allow_bots  INTEGER NOT NULL DEFAULT 0,       -- 1이면 다른 봇·앱이 보낸 메시지도 받음 (자기 자신은 빼고)
+  history     INTEGER NOT NULL DEFAULT 0,       -- 에이전트가 한 번에 불러올 수 있는 지난 이벤트 수 상한 (0 = 못 불러옴)
+  history_source TEXT NOT NULL DEFAULT 'slack', -- 이전 대화를 어디서: slack (플랫폼에서 직접, 안 되면 db) | db (카디널이 받아 둔 기록만)
   enabled     INTEGER NOT NULL DEFAULT 1,
   created_at  TEXT NOT NULL
 );
@@ -92,7 +94,9 @@ CREATE TABLE IF NOT EXISTS channel_events (   -- 외부 채널에서 받은 메�
   author        TEXT,
   content       TEXT NOT NULL,
   attachments   TEXT NOT NULL DEFAULT '[]',
-  received_at   TEXT NOT NULL
+  received_at   TEXT NOT NULL,
+  source_ts     TEXT,                           -- 플랫폼 쪽 이 메시지의 ID/시각 (슬랙 ts)
+  thread_ts     TEXT                            -- 스레드 안 메시지면 그 스레드 (슬랙 thread_ts)
 );
 
 CREATE TABLE IF NOT EXISTS deliveries (       -- 이벤트 → 세션 전달 기록
@@ -192,6 +196,13 @@ class DB:
             self.conn.execute("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'")
         if "allow_bots" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
             self.conn.execute("ALTER TABLE routes ADD COLUMN allow_bots INTEGER NOT NULL DEFAULT 0")
+        if "history" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
+            self.conn.execute("ALTER TABLE routes ADD COLUMN history INTEGER NOT NULL DEFAULT 0")
+        if "history_source" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
+            self.conn.execute("ALTER TABLE routes ADD COLUMN history_source TEXT NOT NULL DEFAULT 'slack'")
+        for col in ("source_ts", "thread_ts"):
+            if col not in {r[1] for r in self.conn.execute("PRAGMA table_info(channel_events)")}:
+                self.conn.execute(f"ALTER TABLE channel_events ADD COLUMN {col} TEXT")
 
     def q(self, sql: str, params: tuple | dict = ()) -> list[dict[str, Any]]:
         with self.lock:
@@ -360,8 +371,8 @@ class DB:
 
     def add_route(self, session_id: str, r: dict) -> dict:
         rid = self.exec(
-            "INSERT INTO routes (session_id, platform, channel, trigger, match, auto_reply, allow_bots, enabled, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            "INSERT INTO routes (session_id, platform, channel, trigger, match, auto_reply, allow_bots, history, history_source, enabled, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
             (
                 session_id,
                 r.get("platform") or "*",
@@ -370,6 +381,8 @@ class DB:
                 r.get("match") or "prefix",
                 int(bool(r.get("auto_reply"))),
                 int(bool(r.get("allow_bots"))),
+                max(0, int(r.get("history") or 0)),
+                "db" if r.get("history_source") == "db" else "slack",
                 now(),
             ),
         )
@@ -409,9 +422,9 @@ class DB:
     def add_channel_event(self, ev: dict) -> None:
         self.exec(
             "INSERT INTO channel_events (id, platform, channel_id, channel_name, guild, message_id, author,"
-            " content, attachments, received_at) VALUES (:id, :platform, :channel_id, :channel_name, :guild,"
-            " :message_id, :author, :content, :attachments, :received_at)",
-            {**ev, "attachments": json.dumps(ev.get("attachments", []))},
+            " content, attachments, received_at, source_ts, thread_ts) VALUES (:id, :platform, :channel_id, :channel_name, :guild,"
+            " :message_id, :author, :content, :attachments, :received_at, :source_ts, :thread_ts)",
+            {"source_ts": None, "thread_ts": None, **ev, "attachments": json.dumps(ev.get("attachments", []))},
         )
 
     def set_event_attachments(self, event_id: str, attachments: list[dict]) -> None:
@@ -430,6 +443,25 @@ class DB:
             )
             ev["replies"] = self.q("SELECT * FROM replies WHERE event_id=? ORDER BY id", (ev["id"],))
         return evs
+
+    def event_history(self, ev: dict, n: int) -> list[dict]:
+        """이 이벤트와 같은 채널(플랫폼+채널)에서 이 이벤트보다 먼저 온 이벤트 n개 (오래된 것부터) + 각 이벤트에 나간 답장"""
+        rows = self.q(
+            "SELECT * FROM channel_events WHERE platform=? AND channel_id IS ? AND (received_at < ? OR (received_at = ? AND rowid < "
+            "(SELECT rowid FROM channel_events WHERE id=?))) ORDER BY received_at DESC, rowid DESC LIMIT ?",
+            (ev["platform"], ev.get("channel_id"), ev["received_at"], ev["received_at"], ev["id"], n),
+        )[::-1]
+        for r in rows:
+            r["replies"] = self.q("SELECT * FROM replies WHERE event_id=? AND status='sent' ORDER BY id", (r["id"],))
+        return rows
+
+    def delivery_for(self, event_id: str, session_id: str) -> dict | None:
+        """이 세션에 이 이벤트를 넘긴 기록 (가장 최근) + 그 라우트의 history 상한"""
+        return self.one(
+            "SELECT d.*, r.history AS route_history, r.history_source AS route_history_source FROM deliveries d LEFT JOIN routes r ON r.id=d.route_id"
+            " WHERE d.event_id=? AND d.session_id=? ORDER BY d.id DESC LIMIT 1",
+            (event_id, session_id),
+        )
 
     def add_delivery(self, event_id: str, session_id: str, route_id: int | None, status: str, error: str | None) -> None:
         self.exec(

@@ -354,6 +354,7 @@ export function RoutesPanel({ name }: { name: string }) {
                 <th>트리거</th>
                 <th>자동 답장</th>
                 <th>봇 메시지</th>
+                <th>이전 대화</th>
                 <th />
               </tr>
             </thead>
@@ -366,6 +367,7 @@ export function RoutesPanel({ name }: { name: string }) {
                   <td>{r.trigger ? <code>{r.trigger}</code> : <span className="muted">-</span>}</td>
                   <td>{r.auto_reply ? '예' : '아니오'}</td>
                   <td>{r.allow_bots ? '받음' : '안 받음'}</td>
+                  <td>{r.history ? `최대 ${r.history}개${r.history_source === 'db' ? ' (기록)' : ''}` : <span className="muted">꺼짐</span>}</td>
                   <td>
                     <button className="ghost small danger" onClick={() => remove(r.id)}>
                       삭제

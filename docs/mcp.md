@@ -62,11 +62,28 @@ A: [cardinal:msg msg_cd34…] B → 너 · msg_ab12… 에 대한 결과 ...
 - **tmux 세션**은 카디널 MCP에 붙어 있으면(서버가 떠 있을 때 만든 것) 똑같이 씀. 안 붙은 세션은 받을 수는 있어도 채널로 답은 못 함
 - **기록·구경**: DB `bus_messages` / `bus_deliveries`. `GET /api/bus?session=&thread=&limit=` 로 조회, `/ws/channel` 로 실시간 (`{"type":"bus","message":…}`, `{"type":"bus_delivery","msg_id","session","status","error"}`)
 
+## 채널 이벤트 이력 (`event_history`)
+
+외부 채널(디스코드·슬랙·local) 이벤트는 `[cardinal:event <ID>]` 한 건씩만 들어옴. 맥락이 필요하면 에이전트가 스스로 **한 번에 여러 개** 불러옴.
+
+- **라우트 옵션 `history`** (0~100, 기본 0 = 못 불러옴): 이 라우트로 받은 이벤트에서 에이전트가 **한 번에** 불러올 수 있는 최대 개수. 라우트마다 따로 정함 (웹 UI 라우트 입력의 "이전 대화 불러오기 (최대 개수)", `route_add(history=…)`, `POST …/routes {"history": N}`)
+- 옵션이 켜진 라우트가 넘긴 이벤트 메시지엔 `이전 대화: …` 줄이 붙음 (도구 이름과 최대 개수). 이력을 입력에 **자동으로 붙이지는 않음**: 필요할 때만 불러서 입력이 안 부풀음
+- `event_history(event_id, n?, scope?)`: `n` 기본·최대 = 라우트의 `history`. 그 이벤트보다 **먼저 온** 메시지 n개를 오래된 것부터 돌려줌. 글은 한 건당 2000자까지만
+- **라우트 옵션 `history_source`** (기본 `slack`): 
+  - `slack`: 슬랙 API(`conversations.history` / `conversations.replies`)로 **슬랙에서 직접** 가져옴. 서버가 연결되기 전 대화, 사람이 올린 글, 카디널 봇이 보낸 글(`from_me`)이 다 나옴. 봇 권한 `channels:history`·`groups:history`·`im:history`·`mpim:history` 필요 (기본 manifest 에 있음). 안 되면(권한 없음, 채널에 안 들어감, 호출 제한 등) **카디널 기록으로 대신**하고 결과의 `note` 에 이유를 적음. 응답의 `source` 가 `slack` 인지 `db` 인지로 구분
+  - `db`: 카디널이 받아 둔 이벤트(`channel_events`) + 각 이벤트에 나간 답장(`replies`)만. 서버 연결 중에 받은 것뿐
+  - 슬랙 외 플랫폼(디스코드·local)은 항상 `db`
+- **`scope`** (슬랙에서 직접 가져올 때): `auto`(기본) = 스레드 안 이벤트면 그 스레드의 앞선 글, 아니면 채널 본문 / `thread` / `channel`. `db` 출처는 항상 채널 단위
+- 슬랙 이벤트는 받을 때 메시지 시각(`source_ts`)·스레드(`thread_ts`)를 같이 기록함. 이 기능 전에 받은 이벤트는 시각이 없어서 `db` 로 대신함
+- 이 세션에 그 이벤트를 넘긴 기록이 없거나, 넘긴 라우트의 `history`가 0이거나, 라우트가 지워졌으면 못 불러옴
+- tmux 세션(MCP 없음)은 `cardinal history <이벤트ID> [n]` (CLI, JSON 출력), REST 는 `GET /api/events/<id>/history?session=<이름>&n=<N>&scope=<auto|thread|channel>` (CLI: `--scope`)
+
 ## 도구
 
 | 도구 | 워커 | 마스터 | 하는 일 |
 | --- | :-: | :-: | --- |
 | `reply(event_id, text, files[])` | ✓ | ✓ | 채널 이벤트에 답장. files는 작업 폴더 기준 상대 경로 가능, 최대 10개·각 10MB |
+| `event_history(event_id, n?)` | ✓ | ✓ | 채널 이벤트가 온 채널의 **이전 대화를 한 번에 n개** (오래된 것부터, 각 이벤트에 나간 답장 포함). 상한은 그 이벤트를 넘긴 라우트의 `history` 옵션 → [채널 이벤트 이력](#채널-이벤트-이력-event_history) |
 | `session_list()` | ✓ | ✓ | 세션 목록 (이름, 역할, 방식, 상태, 작업 폴더, 만든 세션) |
 | `channel_post(to, text, reply_to?, kind?)` | ✓ | ✓ | **세션끼리 쓰는 기본 채널**에 메시지 보내기. 안 막힘 (보내고 바로 돌아옴). `to`는 세션 이름 하나/여러 개, 마스터·관리자는 `"*"`로 방송 → [세션 채널](#세션-채널-기본-공유-채널) |
 | `channel_read(limit?, thread?)` | ✓ | ✓ | 내가 보냈거나 받은 채널 메시지 (오래된 것부터) + 보낸 것의 전달 결과 |

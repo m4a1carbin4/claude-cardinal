@@ -13,6 +13,8 @@ export interface Route {
   match: 'prefix' | 'contains' | 'regex' | 'mention';
   auto_reply: boolean;
   allow_bots: boolean;
+  history: number;
+  history_source: 'slack' | 'db';
   enabled: boolean;
   created_at: string;
 }
@@ -287,6 +289,8 @@ export interface RouteInput {
   match: Route['match'];
   auto_reply: boolean;
   allow_bots: boolean;
+  history: number;
+  history_source: 'slack' | 'db';
 }
 
 export interface CreateInput {

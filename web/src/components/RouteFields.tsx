@@ -1,6 +1,6 @@
 import type { RouteInput } from '../types';
 
-export const emptyRoute = (): RouteInput => ({ platform: '*', channel: null, trigger: null, match: 'prefix', auto_reply: false, allow_bots: false });
+export const emptyRoute = (): RouteInput => ({ platform: '*', channel: null, trigger: null, match: 'prefix', auto_reply: false, allow_bots: false, history: 0, history_source: 'slack' });
 
 // 라우트 하나 입력 (채널명 + 트리거 + 매칭 방식 + 자동 답장 + 봇 메시지)
 export function RouteFields({ value, onChange }: { value: RouteInput; onChange: (r: RouteInput) => void }) {
@@ -45,6 +45,27 @@ export function RouteFields({ value, onChange }: { value: RouteInput; onChange: 
       <label className="check" title="웹훅·알림 연동 같은 다른 봇·앱 메시지. 이 봇 자신은 항상 빼고 받음">
         <input type="checkbox" checked={value.allow_bots} onChange={(e) => set({ allow_bots: e.target.checked })} />
         다른 봇 메시지도 받기
+      </label>
+      <label title="에이전트가 이벤트가 온 채널의 지난 대화를 한 번에 이만큼까지 직접 불러올 수 있음 (0 = 못 불러옴, 최대 100). 자동으로 붙지는 않음">
+        이전 대화 불러오기 (최대 개수)
+        <input
+          type="number"
+          min={0}
+          max={100}
+          value={value.history}
+          onChange={(e) => set({ history: Math.max(0, Math.min(100, Math.floor(Number(e.target.value) || 0))) })}
+        />
+      </label>
+      <label title="슬랙: 슬랙에서 직접 가져옴 (연결 전 대화·스레드 포함, 앱에 history 읽기 권한 필요, 안 되면 카디널 기록으로). 카디널 기록: 서버가 받아 둔 것만">
+        이전 대화 출처
+        <select
+          value={value.history_source}
+          disabled={value.history === 0}
+          onChange={(e) => set({ history_source: e.target.value as RouteInput['history_source'] })}
+        >
+          <option value="slack">플랫폼에서 직접 (슬랙)</option>
+          <option value="db">카디널 기록만</option>
+        </select>
       </label>
     </div>
   );
