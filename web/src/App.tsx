@@ -6,7 +6,7 @@ import { CreateSession } from './components/CreateSession';
 import { DrivePanel } from './components/DrivePanel';
 import { SessionList } from './components/SessionList';
 import { SessionView } from './components/SessionView';
-import { DRIVE_EVENT, useInterval, useJsonSocket } from './hooks';
+import { DRIVE_EVENT, useInterval, useJsonSocket, useMediaQuery, usePersistedBool } from './hooks';
 import type { Health, Session } from './types';
 
 type View = 'sessions' | 'channel' | 'bus' | 'drive';
@@ -39,6 +39,16 @@ export default function App() {
   const [needToken, setNeedToken] = useState(false);
   const [tokenInput, setTokenInput] = useState('');
   const [version, setVersion] = useState(0); // 세션 목록이 바뀔 때마다 올라감 → 상세 탭들이 다시 불러옴
+  // 좌측 세션 목록 / 우측 상태 메뉴 접기. 좁은 화면(모바일)은 화면 위에 덮어 열고 기본은 닫힘
+  const mobile = useMediaQuery('(max-width: 760px)');
+  const [navDesk, setNavDesk] = usePersistedBool('cardinal.nav.desk', true);
+  const [navMob, setNavMob] = useState(false); // 모바일은 열 때마다 닫힌 채로 시작 (기억 안 함)
+  const [statusDesk, setStatusDesk] = usePersistedBool('cardinal.status', false);
+  const [statusMob, setStatusMob] = useState(false);
+  const statusOpen = mobile ? statusMob : statusDesk;
+  const setStatusOpen = mobile ? setStatusMob : setStatusDesk;
+  const navOpen = mobile ? navMob : navDesk;
+  const setNav = mobile ? setNavMob : setNavDesk;
 
   const handleErr = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) setNeedToken(true);
@@ -87,6 +97,7 @@ export default function App() {
   const select = (name: string) => {
     setSelected(name);
     setView('sessions');
+    if (mobile) setNavMob(false); // 고르면 목록을 접어서 화면을 넓게
     try {
       localStorage.setItem(SEL_KEY, name);
     } catch {
@@ -128,33 +139,35 @@ export default function App() {
             드라이브
           </button>
         </nav>
-        <span className="spacer" />
-        <div className="status-chips">
-          <span className="chip" title="실시간 상태 연결">
-            <span className={`dot ${live ? 'ok' : 'muted'}`} /> 실시간
-          </span>
-          <span className="chip">
-            살아있음 {counts.alive} · 작업 중 {counts.busy}
-          </span>
-          {health?.sdk?.enabled && (
-            <span className="chip" title="서버가 SDK 모드 (새 세션 기본이 서버 안 Agent SDK)">
-              <span className="dot info" /> SDK 모드 · {health.sdk.alive}
-            </span>
-          )}
-          {health?.admin && (
-            <a className="chip" href="/stage" target="_blank" rel="noopener" title={`관리자 세션(${health.admin.name})과 캐릭터로 대화`}>
-              <span className={`dot ${health.admin.alive ? 'ok' : 'muted'}`} /> 스테이지
-            </a>
-          )}
-          {health && <ChannelChip label="디스코드" status={health.channels.discord} />}
-          {health?.channels.slack && health.channels.slack !== 'off' && <ChannelChip label="슬랙" status={health.channels.slack} />}
-          <button className="ghost small" onClick={() => setNeedToken(true)} title="서버 토큰 (CARDINAL_TOKEN)">
-            {hasToken() ? '🔑 토큰' : '토큰'}
-          </button>
-        </div>
       </header>
 
-      <div className="body">
+      <div className={`body ${navOpen ? 'nav-open' : ''} ${statusOpen ? 'status-open' : ''}`}>
+        <button
+          className="edge-tab left"
+          onClick={() => setNav((v) => !v)}
+          aria-expanded={navOpen}
+          title={navOpen ? '세션 목록 접기' : '세션 목록 펼치기'}
+        >
+          {navOpen ? '‹' : '›'}
+        </button>
+        <button
+          className="edge-tab right"
+          onClick={() => setStatusOpen((v) => !v)}
+          aria-expanded={statusOpen}
+          title={statusOpen ? '상태 메뉴 닫기' : '상태 메뉴 열기'}
+        >
+          <span className={`dot ${live ? 'ok' : 'muted'}`} />
+          {statusOpen ? '›' : '‹'}
+        </button>
+        {mobile && (navOpen || statusOpen) && (
+          <div
+            className="drawer-back"
+            onClick={() => {
+              setNavMob(false);
+              setStatusMob(false);
+            }}
+          />
+        )}
         <aside className="sidebar">
           <button className="primary block" onClick={() => setCreating(true)}>
             + 새 세션
@@ -169,6 +182,32 @@ export default function App() {
               api.sessions(true).then(setSessions, handleErr);
             }}
           />
+        </aside>
+
+        <aside className="statusbar" aria-hidden={!statusOpen}>
+          <div className="status-chips">
+            <span className="chip" title="실시간 상태 연결">
+              <span className={`dot ${live ? 'ok' : 'muted'}`} /> 실시간
+            </span>
+            <span className="chip">
+              살아있음 {counts.alive} · 작업 중 {counts.busy}
+            </span>
+            {health?.sdk?.enabled && (
+              <span className="chip" title="서버가 SDK 모드 (새 세션 기본이 서버 안 Agent SDK)">
+                <span className="dot info" /> SDK 모드 · {health.sdk.alive}
+              </span>
+            )}
+            {health?.admin && (
+              <a className="chip" href="/stage" target="_blank" rel="noopener" title={`관리자 세션(${health.admin.name})과 캐릭터로 대화`}>
+                <span className={`dot ${health.admin.alive ? 'ok' : 'muted'}`} /> 스테이지
+              </a>
+            )}
+            {health && <ChannelChip label="디스코드" status={health.channels.discord} />}
+            {health?.channels.slack && health.channels.slack !== 'off' && <ChannelChip label="슬랙" status={health.channels.slack} />}
+            <button className="ghost small" onClick={() => setNeedToken(true)} title="서버 토큰 (CARDINAL_TOKEN)">
+              {hasToken() ? '🔑 토큰' : '토큰'}
+            </button>
+          </div>
         </aside>
 
         <main className="main">

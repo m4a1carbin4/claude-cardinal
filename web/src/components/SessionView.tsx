@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { api } from '../api';
 import { ago, clock, stateLabel } from '../format';
+import { useMediaQuery, usePersistedBool } from '../hooks';
 import type { Session } from '../types';
 import { DrivePanel } from './DrivePanel';
 import { OpenInIde } from './OpenInIde';
@@ -51,6 +52,10 @@ export function SessionView({
   const [readonly, setReadonly] = useState(false);
   const [error, setError] = useState('');
   const [pendingCount, setPendingCount] = useState(0);
+  // 세부 메뉴(작업 폴더·정보·버튼 / 탭 줄) 접기. 모바일은 기본 접힘 → 대화·터미널이 화면을 최대한 차지
+  const mobile = useMediaQuery('(max-width: 760px)');
+  const [headOpen, setHeadOpen] = usePersistedBool('cardinal.sv.head', () => !mobile);
+  const [tabsOpen, setTabsOpen] = usePersistedBool('cardinal.sv.tabs', () => !mobile);
   const st = stateLabel(session);
   const alive = session.alive && session.state !== 'ended';
 
@@ -101,8 +106,11 @@ export function SessionView({
 
   return (
     <div className="session-view">
-      <div className="sv-head">
+      <div className={`sv-head ${headOpen ? 'open' : 'folded'}`}>
         <div className="sv-title">
+          <button className="fold-btn" onClick={() => setHeadOpen((v) => !v)} aria-expanded={headOpen} title={headOpen ? '세부 정보 접기' : '세부 정보 펼치기'}>
+            {headOpen ? '▾' : '▸'}
+          </button>
           <h2>{session.name}</h2>
           <span className={`role ${session.role}`}>{session.role}</span>
           {session.admin && (
@@ -117,6 +125,8 @@ export function SessionView({
           )}
           <span className="muted small">{ago(session.state_at)}</span>
         </div>
+        {headOpen && (
+        <>
         <div className="sv-meta">
           <span title="작업 폴더">📁 <code>{session.cwd}</code></span>
           {!session.deleted_at && <OpenInIde cwd={session.cwd} serverHost={ideHost} />}
@@ -244,11 +254,17 @@ export function SessionView({
             종료 + 기록 삭제
           </button>
         </div>
+        </>
+        )}
       </div>
       {error && <div className="alert err">{error}</div>}
 
-      <div className="tabs" role="tablist">
-        {tabs.map((t) => (
+      <div className={`tabs ${tabsOpen ? '' : 'folded'}`} role="tablist">
+        <button className="fold-btn" onClick={() => setTabsOpen((v) => !v)} aria-expanded={tabsOpen} title={tabsOpen ? '탭 접기' : '탭 펼치기'}>
+          {tabsOpen ? '▾' : '▸'}
+        </button>
+        {!tabsOpen && <span className="tab-current">{tabs.find((t) => t.id === tab)?.label}</span>}
+        {tabsOpen && tabs.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
             {t.label}
           </button>

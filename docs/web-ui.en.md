@@ -57,6 +57,12 @@ Every session field (identity key, backend, Cardinal tools (MCP / CLI), tmux, cu
 ├ left: [+ 새 세션] / session list (state dot, role, state, working dir) ┬ right: selected session or channel ┤
 ```
 
+### Collapsible menus (more screen on mobile)
+
+- The left session list folds with a small arrow tab (`‹` `›`) on the edge instead of a divider line. On desktop it opens beside the content (remembered); on mobile it is a drawer over the content that starts closed each time and closes when you pick a session.
+- The right edge tab opens/closes the status menu (live, alive count, SDK, stage, Discord, Slack, token). The dot on the tab shows the live connection.
+- In session detail, the `▾/▸` in the title row folds the folder/info/buttons, and the one in the tab row folds the tab list (only the current tab name stays). Folded by default on mobile; remembered per browser.
+
 ### Session list
 
 Live via `/ws/events`. State dots: idle (green), working (orange, tool name), waiting for approval / for an answer on SDK (red), starting / interrupted by a human (blue), ended (grey). SDK sessions show `SDK` next to the name. "삭제된 것도" also shows DB records of purged sessions (not selectable).
