@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS routes (           -- 어떤 채널 이벤트를 어�
   auto_reply  INTEGER NOT NULL DEFAULT 0,       -- 1이면 턴 끝나고 마지막 응답을 서버가 대신 답장
   allow_bots  INTEGER NOT NULL DEFAULT 0,       -- 1이면 다른 봇·앱이 보낸 메시지도 받음 (자기 자신은 빼고)
   history     INTEGER NOT NULL DEFAULT 0,       -- 에이전트가 한 번에 불러올 수 있는 지난 이벤트 수 상한 (0 = 못 불러옴)
+  allow_send  INTEGER NOT NULL DEFAULT 0,       -- 1이면 이 세션이 이 라우트의 채널(channel 지정 필수)로 직접 메시지를 보낼 수 있음 (router_send)
   history_source TEXT NOT NULL DEFAULT 'slack', -- 이전 대화를 어디서: slack (플랫폼에서 직접, 안 되면 db) | db (카디널이 받아 둔 기록만)
   enabled     INTEGER NOT NULL DEFAULT 1,
   created_at  TEXT NOT NULL
@@ -136,6 +137,22 @@ CREATE TABLE IF NOT EXISTS bus_deliveries (   -- 버스 메시지 → 받는 세
 );
 CREATE INDEX IF NOT EXISTS bus_deliveries_msg ON bus_deliveries(msg_id);
 
+CREATE TABLE IF NOT EXISTS channel_posts (     -- 세션 → 채널 직접 발송 기록 (router_send, 이벤트에 대한 답장이 아닌 것)
+  id            INTEGER PRIMARY KEY,
+  session_id    TEXT NOT NULL,
+  session_name  TEXT NOT NULL,
+  route_id      INTEGER,
+  platform      TEXT NOT NULL,
+  channel       TEXT NOT NULL,                  -- 라우트에 적힌 채널 (이름 또는 ID)
+  text          TEXT NOT NULL,
+  files         TEXT NOT NULL DEFAULT '[]',
+  status        TEXT NOT NULL,                  -- sent | failed
+  error         TEXT,
+  external_ids  TEXT NOT NULL DEFAULT '[]',
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS channel_posts_at ON channel_posts(session_id, created_at);
+
 CREATE TABLE IF NOT EXISTS replies (          -- 세션 → 채널 답장 기록
   id            INTEGER PRIMARY KEY,
   event_id      TEXT NOT NULL REFERENCES channel_events(id),
@@ -162,7 +179,7 @@ def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
     for k in ("claude_args", "attachments", "files", "external_ids", "data", "sdk_options", "texts", "tools", "result", "to_names"):
         if k in d and isinstance(d[k], str):
             d[k] = json.loads(d[k])
-    for k in ("alive", "auto_reply", "allow_bots", "enabled", "complete", "interrupted", "mcp", "broadcast"):
+    for k in ("alive", "auto_reply", "allow_bots", "allow_send", "enabled", "complete", "interrupted", "mcp", "broadcast"):
         if k in d and d[k] is not None:
             d[k] = bool(d[k])
     return d
@@ -200,6 +217,8 @@ class DB:
             self.conn.execute("ALTER TABLE routes ADD COLUMN history INTEGER NOT NULL DEFAULT 0")
         if "history_source" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
             self.conn.execute("ALTER TABLE routes ADD COLUMN history_source TEXT NOT NULL DEFAULT 'slack'")
+        if "allow_send" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
+            self.conn.execute("ALTER TABLE routes ADD COLUMN allow_send INTEGER NOT NULL DEFAULT 0")
         for col in ("source_ts", "thread_ts"):
             if col not in {r[1] for r in self.conn.execute("PRAGMA table_info(channel_events)")}:
                 self.conn.execute(f"ALTER TABLE channel_events ADD COLUMN {col} TEXT")
@@ -371,8 +390,8 @@ class DB:
 
     def add_route(self, session_id: str, r: dict) -> dict:
         rid = self.exec(
-            "INSERT INTO routes (session_id, platform, channel, trigger, match, auto_reply, allow_bots, history, history_source, enabled, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            "INSERT INTO routes (session_id, platform, channel, trigger, match, auto_reply, allow_bots, history, history_source, allow_send, enabled, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
             (
                 session_id,
                 r.get("platform") or "*",
@@ -383,6 +402,8 @@ class DB:
                 int(bool(r.get("allow_bots"))),
                 max(0, int(r.get("history") or 0)),
                 "db" if r.get("history_source") == "db" else "slack",
+                # 직접 보내기는 채널이 정해진 라우트에서만 (아무 채널·모든 플랫폼 라우트로는 못 켬)
+                int(bool(r.get("allow_send")) and bool((r.get("channel") or "").strip("# ")) and (r.get("platform") or "*") != "*"),
                 now(),
             ),
         )
@@ -454,6 +475,33 @@ class DB:
         for r in rows:
             r["replies"] = self.q("SELECT * FROM replies WHERE event_id=? AND status='sent' ORDER BY id", (r["id"],))
         return rows
+
+    def send_routes(self, session_id: str) -> list[dict]:
+        """이 세션이 직접 보낼 수 있는 라우트: 켜져 있고, 직접 보내기 허용, 채널과 플랫폼이 정해진 것"""
+        return [r for r in self.q("SELECT * FROM routes WHERE session_id=? AND enabled=1 AND allow_send=1 ORDER BY id", (session_id,))
+                if (r.get("channel") or "").strip("# ") and r["platform"] != "*"]
+
+    def channel_id_for(self, platform: str, name: str) -> str | None:
+        """받은 이벤트 기록에서 채널 이름 → 채널 ID"""
+        row = self.one("SELECT channel_id FROM channel_events WHERE platform=? AND channel_name=? AND channel_id IS NOT NULL"
+                       " ORDER BY received_at DESC LIMIT 1", (platform, name))
+        return row["channel_id"] if row else None
+
+    def add_channel_post(self, p: dict) -> dict:
+        pid = self.exec(
+            "INSERT INTO channel_posts (session_id, session_name, route_id, platform, channel, text, files, status, error,"
+            " external_ids, created_at) VALUES (:session_id, :session_name, :route_id, :platform, :channel, :text, :files,"
+            " :status, :error, :external_ids, :created_at)",
+            {**p, "files": json.dumps(p.get("files", [])), "external_ids": json.dumps(p.get("external_ids", [])), "created_at": now()},
+        )
+        return self.one("SELECT * FROM channel_posts WHERE id=?", (pid,))  # type: ignore[return-value]
+
+    def channel_posts(self, limit: int = 50) -> list[dict]:
+        return self.q("SELECT * FROM channel_posts ORDER BY id DESC LIMIT ?", (limit,))
+
+    def count_recent_posts(self, session_id: str, since: str) -> int:
+        row = self.one("SELECT COUNT(*) AS n FROM channel_posts WHERE session_id=? AND created_at>=?", (session_id, since))
+        return int(row["n"]) if row else 0
 
     def delivery_for(self, event_id: str, session_id: str) -> dict | None:
         """이 세션에 이 이벤트를 넘긴 기록 (가장 최근) + 그 라우트의 history 상한"""

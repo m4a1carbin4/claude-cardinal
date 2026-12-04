@@ -15,6 +15,7 @@ export interface Route {
   allow_bots: boolean;
   history: number;
   history_source: 'slack' | 'db';
+  allow_send: boolean;
   enabled: boolean;
   created_at: string;
 }
@@ -291,6 +292,7 @@ export interface RouteInput {
   allow_bots: boolean;
   history: number;
   history_source: 'slack' | 'db';
+  allow_send: boolean;
 }
 
 export interface CreateInput {

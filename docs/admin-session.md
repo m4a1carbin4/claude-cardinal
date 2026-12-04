@@ -35,7 +35,7 @@
 | --- | --- |
 | `session_restart` | 끝난 세션 다시 띄우기. SDK 는 `resume=true`(기본)면 대화 이어서, tmux 는 tmux 가 없어진 것만 같은 대화로 (`cardinal revive`) |
 | `route_list` | 채널 라우트 목록 (`session`을 주면 그 세션 것만). 각 줄에 세션 이름 |
-| `route_add` | 라우트 추가 (`session`, `platform`, `channel`, `trigger`, `match`, `auto_reply`, `allow_bots`, `history`, `history_source`) |
+| `route_add` | 라우트 추가 (`session`, `platform`, `channel`, `trigger`, `match`, `auto_reply`, `allow_bots`, `history`, `history_source`, `allow_send`) |
 | `route_delete` | 라우트 지우기 (`route_id`) |
 | `server_status` | 서버 주소, SDK 모드, 채널 연결 상태, 세션 수 |
 | `event_list` | 최근 채널 이벤트와 전달·답장 결과 |
