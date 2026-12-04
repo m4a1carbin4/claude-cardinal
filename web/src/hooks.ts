@@ -76,3 +76,44 @@ export function useDriveChanged(path: string, fn: () => void) {
     return () => window.removeEventListener(DRIVE_EVENT, on);
   }, [path]);
 }
+
+// 이 브라우저에만 기억하는 켜기/끄기 상태 (접힘 메뉴 등). 저장소가 막혀 있어도 동작
+export function usePersistedBool(key: string, initial: boolean | (() => boolean)): [boolean, (v: boolean | ((p: boolean) => boolean)) => void] {
+  const [val, setVal] = useState<boolean>(() => {
+    try {
+      const s = localStorage.getItem(key);
+      if (s === '1') return true;
+      if (s === '0') return false;
+    } catch {
+      // 무시
+    }
+    return typeof initial === 'function' ? initial() : initial;
+  });
+  const set = useCallback(
+    (v: boolean | ((p: boolean) => boolean)) => {
+      setVal((p) => {
+        const n = typeof v === 'function' ? v(p) : v;
+        try {
+          localStorage.setItem(key, n ? '1' : '0');
+        } catch {
+          // 무시
+        }
+        return n;
+      });
+    },
+    [key],
+  );
+  return [val, set];
+}
+
+export function useMediaQuery(q: string): boolean {
+  const [m, setM] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [q]);
+  return m;
+}
