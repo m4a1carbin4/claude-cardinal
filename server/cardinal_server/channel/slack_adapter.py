@@ -257,6 +257,33 @@ class SlackAdapter:
 
     # ---------- 답장 ----------
 
+    async def _channel_id(self, channel: str) -> str:
+        if re.fullmatch(r"[CGD][A-Z0-9]{8,}", channel):
+            return channel
+        name, cursor = channel.lstrip("#"), None
+        while True:  # channels:read / groups:read 권한 필요
+            r = await self.web.conversations_list(types="public_channel,private_channel", limit=200, cursor=cursor,
+                                                  exclude_archived=True)
+            for c in r.get("channels") or []:
+                if c.get("name") == name:
+                    return c["id"]
+            cursor = (r.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                raise RuntimeError(f"슬랙 채널을 못 찾음: {channel} (봇이 볼 수 있는 채널만. 라우트에 채널 ID 로 적어도 됨)")
+
+    async def send_message(self, channel: str, text: str, files: list[OutboundFile]) -> list[str]:
+        """새 메시지 (스레드·답장 아님). channel: 채널 ID 또는 이름. 봇이 그 채널에 초대돼 있어야 함"""
+        cid = await self._channel_id(channel)
+        ids: list[str] = []
+        for chunk in split_text(text, MAX_LEN):
+            r = await self.web.chat_postMessage(channel=cid, text=chunk)
+            ids.append(r["ts"])
+        if files:
+            r = await self.web.files_upload_v2(
+                channel=cid, file_uploads=[{"file": f.data, "filename": f.filename, "title": f.filename} for f in files])
+            ids += [f["id"] for f in r.get("files") or []]
+        return ids
+
     async def send_reply(self, event: dict, text: str, files: list[OutboundFile]) -> list[str]:
         channel, thread = event["channel_id"], event.get("message_id")
         ids: list[str] = []

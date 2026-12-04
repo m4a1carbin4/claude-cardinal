@@ -199,6 +199,12 @@ class CardinalMcp:
             srv.add_tool(self.event_history, name="event_history", description=(
                 "채널 이벤트([cardinal:event <ID>])가 온 채널의 이전 대화를 한 번에 여러 개 불러오기 (오래된 것부터, 각 이벤트에 나간 답장 포함). "
                 "n: 개수 (기본·최대 = 그 이벤트를 넘긴 라우트의 history 설정, 이벤트 메시지에 적혀 있음). scope: auto(기본: 스레드 안 이벤트면 그 스레드, 아니면 채널) | thread | channel (슬랙에서 직접 가져올 때). 필요할 때만 쓰고 한 번에 필요한 만큼 가져옴"))
+            srv.add_tool(self.router_send_targets, name="router_send_targets", description=(
+                "내가 외부 채널(디스코드·슬랙)로 직접 메시지를 보낼 수 있는 곳 (라우트에 직접 보내기가 허용되고 채널이 정해진 것). 없으면 빈 목록"))
+            srv.add_tool(self.router_send, name="router_send", description=(
+                "이벤트 답장이 아니라 채널에 **새 메시지**를 보냄 (알림·공지·보고). router_send_targets 에 나온 채널로만 보낼 수 있음. "
+                "channel: 그 목록의 채널 이름 또는 ID, platform: 같은 이름이 여러 플랫폼에 있을 때만. "
+                "files: 첨부 로컬 경로 (reply 와 같은 한도). 이벤트에 답하는 건 reply 를 쓸 것"))
             srv.add_tool(self.channel_post, name="channel_post", description=(
                 "세션끼리 쓰는 기본 채널에 메시지 보내기 (안 막힘: 보내고 바로 돌아옴, 상대가 끝나길 기다리지 않음). "
                 "to: 받을 세션 이름(들) (session_list 로 확인). 마스터·관리자는 \"*\" 로 살아있는 모든 세션에 방송. "
@@ -269,7 +275,7 @@ class CardinalMcp:
             "세션에 채널 라우트 추가. platform: discord|slack|local|*, channel: 채널 이름 또는 ID (없으면 아무 채널), "
             "match: prefix|contains|regex|mention, trigger: 없으면 모든 메시지 (mention 은 안 씀), "
             "auto_reply: 턴 끝나면 마지막 응답을 서버가 대신 답장, allow_bots: 다른 봇·웹훅 메시지도 받음, "
-            "history: 에이전트가 event_history 로 한 번에 불러올 수 있는 이전 이벤트 수 상한 (0=못 불러옴, 최대 100), history_source: slack(기본, 슬랙에서 직접·안 되면 db) | db(카디널 기록만)"))
+            "history: 에이전트가 event_history 로 한 번에 불러올 수 있는 이전 이벤트 수 상한 (0=못 불러옴, 최대 100), history_source: slack(기본, 슬랙에서 직접·안 되면 db) | db(카디널 기록만), allow_send: 이 세션이 router_send 로 이 라우트의 채널에 직접 메시지를 보낼 수 있게 (channel 과 platform 지정 필수)"))
         a.add_tool(self.route_delete, name="route_delete", description="채널 라우트 지우기 (route_list 의 id)")
         a.add_tool(self.server_status, name="server_status", description=(
             "서버 상태: 주소, SDK 모드, 채널(discord/slack/local) 연결 상태, 세션 수(살아있는/전체)"))
@@ -297,6 +303,31 @@ class CardinalMcp:
         except Exception as e:
             raise ToolError(f"답장 실패: {e}")
         return f"답장 보냄 (reply {saved['id']})"
+
+    async def router_send_targets(self, ctx: Context = None) -> str:
+        me = self._caller(ctx)
+        return _json(self.router.send_targets(me["id"]))
+
+    async def router_send(self, channel: str, text: str = "", files: list[str] | None = None, platform: str | None = None,
+                          ctx: Context = None) -> str:
+        me = self._caller(ctx)
+        files = files or []
+        if len(files) > MAX_REPLY_FILES:
+            raise ToolError(f"첨부는 최대 {MAX_REPLY_FILES}개")
+        out = []
+        for f in files:
+            p = Path(f) if os.path.isabs(f) else Path(me["cwd"]) / f
+            try:
+                if p.stat().st_size > MAX_REPLY_FILE_BYTES:
+                    raise ToolError(f"파일이 너무 큼 (> 10MB): {p}")
+                out.append(OutboundFile(p.name, p.read_bytes(), None))
+            except OSError as e:
+                raise ToolError(f"파일을 못 읽음: {p} ({e})")
+        try:
+            saved = await self.router.send(me, channel, text, out, platform)
+        except (PermissionError, ValueError, RuntimeError) as e:
+            raise ToolError(f"채널 발송 실패: {e}")
+        return f"{saved['platform']} {saved['channel']} 로 보냄 (post {saved['id']})"
 
     async def event_history(self, event_id: str, n: int | None = None, scope: str = "auto", ctx: Context = None) -> str:
         me = self._caller(ctx)
@@ -539,7 +570,8 @@ class CardinalMcp:
 
     async def route_add(self, session: str, platform: str = "*", channel: str | None = None, trigger: str | None = None,
                         match: str = "prefix", auto_reply: bool = False, allow_bots: bool = False,
-                        history: int = 0, history_source: str = "slack", ctx: Context = None) -> str:
+                        history: int = 0, history_source: str = "slack", allow_send: bool = False,
+                        ctx: Context = None) -> str:
         self._caller(ctx)
         if platform not in ("discord", "slack", "local", "*"):
             raise ToolError("platform 은 discord, slack, local, * 중 하나")
@@ -549,9 +581,12 @@ class CardinalMcp:
             raise ToolError("history 는 0~100")
         if history_source not in ("slack", "db"):
             raise ToolError("history_source 는 slack 또는 db")
+        if allow_send and (not (channel or "").strip("# ") or platform == "*"):
+            raise ToolError("allow_send 는 platform 과 channel 이 정해진 라우트에서만")
         r = self.db.add_route(self._session_id(session), {"platform": platform, "channel": channel, "trigger": trigger,
                                                          "match": match, "auto_reply": auto_reply, "allow_bots": allow_bots,
-                                                         "history": history, "history_source": history_source})
+                                                         "history": history, "history_source": history_source,
+                                                         "allow_send": allow_send})
         return _json(r)
 
     async def route_delete(self, route_id: int, ctx: Context = None) -> str:

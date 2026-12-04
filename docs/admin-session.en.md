@@ -35,7 +35,7 @@ The web UI shows an `admin` badge, `GET /api/health` has `admin: {name, state, a
 | --- | --- |
 | `session_restart` | bring an ended session back. SDK: `resume=true` (default) continues the conversation; tmux: only when tmux is gone, same conversation (`cardinal revive`) |
 | `route_list` | channel routes (only one session's with `session`), each with its session name |
-| `route_add` | add a route (`session`, `platform`, `channel`, `trigger`, `match`, `auto_reply`, `allow_bots`, `history`, `history_source`) |
+| `route_add` | add a route (`session`, `platform`, `channel`, `trigger`, `match`, `auto_reply`, `allow_bots`, `history`, `history_source`, `allow_send`) |
 | `route_delete` | delete a route (`route_id`) |
 | `server_status` | server URL, SDK mode, channel connection states, session counts |
 | `event_list` | recent channel events with delivery and reply results |

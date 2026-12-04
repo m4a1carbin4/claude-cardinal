@@ -78,11 +78,25 @@ An external channel (Discord, Slack, local) event arrives as a single `[cardinal
 - Not allowed if that event was never delivered to this session, the delivering route has `history` 0, or the route was deleted
 - tmux sessions without MCP use `cardinal history <event-id> [n]` (CLI, JSON output); REST is `GET /api/events/<id>/history?session=<name>&n=<N>&scope=<auto|thread|channel>` (CLI: `--scope`)
 
+## Posting to a channel directly (`router_send`)
+
+`reply` answers a received event; `router_send` posts a **new message** (notice, announcement, report) with no event. It cannot post anywhere: only to channels **a route allows**:
+
+- **Route option `allow_send`** (default off): to turn it on the route must have a concrete `platform` (not `*`) and a `channel`. Otherwise REST returns 422, `route_add` errors, and the web UI disables the checkbox. Per route
+- `router_send_targets()`: `route_id / platform / channel` of my enabled routes that have `allow_send`
+- `router_send(channel, text, files?, platform?)`: `channel` is one from that list (name, with or without `#`, or ID). Pass `platform` if the same name exists on several platforms. Only the session's **own** routes count; anything not in the list is refused, and so is a disabled or deleted route
+- Name → ID: first from the stored event records, otherwise Slack uses `conversations.list` (channels the bot can see) and Discord searches the text channels of the servers the bot is in. If a name is ambiguous, write the channel ID in the route. The bot must be in the channel
+- Limits: 10 per minute per session, 8000 characters, attachments as for `reply` (10 files, 10MB each). Slack and Discord split long text. It is a new top-level message, not a thread or reply
+- Every post is stored in `channel_posts` (failures too), announced on `/ws/channel` as `post_saved`, and listed at `GET /api/channel/posts`. Separate from event replies (`replies`)
+- Only sessions attached to MCP (SDK sessions, tmux sessions with MCP). The `local` platform pushes `{"type":"post", "channel", "text", "files"}` to `/ws/channel` subscribers
+
 ## Tools
 
 | Tool | Worker | Master | What it does |
 | --- | :-: | :-: | --- |
 | `reply(event_id, text, files[])` | ✓ | ✓ | reply to a channel event. files may be relative to the working dir; max 10, 10MB each |
+| `router_send_targets()` | ✓ | ✓ | channels I may **post to directly** (routes with `allow_send` on and an explicit channel) |
+| `router_send(channel, text, files[]?, platform?)` | ✓ | ✓ | send a **new message** to an external channel (Discord, Slack, local), not a reply to an event → [Posting to a channel directly](#posting-to-a-channel-directly-router_send) |
 | `event_history(event_id, n?)` | ✓ | ✓ | load the channel's **earlier conversation, n events at once** (oldest first, with the replies sent to each). The cap is the `history` option of the route that delivered the event → [Channel event history](#channel-event-history-event_history) |
 | `session_list()` | ✓ | ✓ | session list (name, role, backend, state, working dir, creator) |
 | `channel_post(to, text, reply_to?, kind?)` | ✓ | ✓ | post to the **default session-to-session channel**. Non-blocking (returns right away). `to` is one or more session names; masters/admin can broadcast with `"*"` → [session channel](#session-channel-default-shared-channel) |

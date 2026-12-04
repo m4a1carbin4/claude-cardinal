@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import terminal
 from .channel.base import InboundAttachment, InboundMessage, OutboundFile
@@ -121,7 +121,14 @@ class RouteIn(BaseModel):
     auto_reply: bool = False
     allow_bots: bool = False  # 다른 봇·앱(알림 연동 등)이 보낸 메시지도 받음
     history: int = Field(0, ge=0, le=100)  # 에이전트가 한 번에 불러올 수 있는 지난 이벤트 수 상한 (0 = 못 불러옴)
+    allow_send: bool = False  # 이 라우트의 채널(channel 지정 필수)로 세션이 직접 메시지를 보낼 수 있음 (router_send)
     history_source: Literal["slack", "db"] = "slack"  # 이전 대화를 플랫폼(슬랙)에서 직접 (안 되면 db) | 카디널 기록만
+
+    @model_validator(mode="after")
+    def _send_needs_channel(self):
+        if self.allow_send and (not (self.channel or "").strip("# ") or self.platform == "*"):
+            raise ValueError("allow_send 는 platform 과 channel 이 정해진 라우트에서만 켤 수 있음")
+        return self
 
 
 PermissionModeT = Literal["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"]
@@ -684,6 +691,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for m in msgs:
             m["deliveries"] = db.bus_deliveries(m["id"])
         return msgs
+
+    @app.get("/api/channel/posts", dependencies=api)
+    async def channel_posts(limit: int = 50):
+        """세션이 router_send 로 채널에 직접 보낸 기록 (최근 것부터)"""
+        return db.channel_posts(min(max(limit, 1), 200))
 
     @app.get("/api/events", dependencies=api)
     async def channel_events(limit: int = 50):

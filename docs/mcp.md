@@ -78,11 +78,25 @@ A: [cardinal:msg msg_cd34…] B → 너 · msg_ab12… 에 대한 결과 ...
 - 이 세션에 그 이벤트를 넘긴 기록이 없거나, 넘긴 라우트의 `history`가 0이거나, 라우트가 지워졌으면 못 불러옴
 - tmux 세션(MCP 없음)은 `cardinal history <이벤트ID> [n]` (CLI, JSON 출력), REST 는 `GET /api/events/<id>/history?session=<이름>&n=<N>&scope=<auto|thread|channel>` (CLI: `--scope`)
 
+## 채널로 직접 보내기 (`router_send`)
+
+`reply` 는 받은 이벤트에 답하는 것이고, `router_send` 는 이벤트 없이 채널에 **새 메시지**(알림·공지·보고)를 보냄. 아무 채널에나 보내지는 못하고 **라우트로 허용한 채널**에만:
+
+- **라우트 옵션 `allow_send`** (기본 꺼짐): 켜려면 라우트에 `platform`(`*` 아님)과 `channel` 이 정해져 있어야 함. 아니면 REST 는 422, `route_add` 는 오류, 웹 UI 는 체크박스가 막힘. 라우트마다 따로
+- `router_send_targets()` : 내 라우트 중 켜져 있고 `allow_send` 인 것의 `route_id / platform / channel` 목록
+- `router_send(channel, text, files?, platform?)`: `channel` 은 그 목록의 채널 (이름, `#` 있어도 됨, 또는 ID). 같은 이름이 여러 플랫폼에 있으면 `platform` 지정. **그 세션 자신의 라우트만** 쓸 수 있고, 목록에 없으면 거절. 라우트가 꺼져 있거나 지워져도 거절
+- 채널 이름 → ID: 받아 둔 이벤트 기록에서 먼저 찾고, 없으면 슬랙은 `conversations.list`(봇이 볼 수 있는 채널), 디스코드는 봇이 들어간 서버의 텍스트 채널에서 찾음. 이름이 모호하면 라우트에 채널 ID 로 적기. 봇이 그 채널에 들어가 있어야 함
+- 한도: 세션당 1분에 10번, 글 8000자, 첨부 `reply` 와 같음 (10개·각 10MB). 슬랙·디스코드는 길면 나눠서 보냄. 스레드·답장 형태가 아니라 채널 본문 새 글
+- 보낸 기록은 DB `channel_posts` 에 남고 (실패도), `/ws/channel` 에 `post_saved` 로 알리고, `GET /api/channel/posts` 로 봄. 이벤트 답장(`replies`)과는 별개
+- MCP 에 붙은 세션(SDK 세션, MCP 붙은 tmux 세션)만. `local` 플랫폼은 `/ws/channel` 구독자에게 `{"type":"post", "channel", "text", "files"}` 로 푸시
+
 ## 도구
 
 | 도구 | 워커 | 마스터 | 하는 일 |
 | --- | :-: | :-: | --- |
 | `reply(event_id, text, files[])` | ✓ | ✓ | 채널 이벤트에 답장. files는 작업 폴더 기준 상대 경로 가능, 최대 10개·각 10MB |
+| `router_send_targets()` | ✓ | ✓ | 내가 채널로 **직접 보낼 수 있는 곳** (라우트에 `allow_send` 가 켜지고 채널이 정해진 것) |
+| `router_send(channel, text, files[]?, platform?)` | ✓ | ✓ | 이벤트 답장이 아니라 외부 채널(디스코드·슬랙·local)에 **새 메시지** 보내기 → [채널로 직접 보내기](#채널로-직접-보내기-router_send) |
 | `event_history(event_id, n?)` | ✓ | ✓ | 채널 이벤트가 온 채널의 **이전 대화를 한 번에 n개** (오래된 것부터, 각 이벤트에 나간 답장 포함). 상한은 그 이벤트를 넘긴 라우트의 `history` 옵션 → [채널 이벤트 이력](#채널-이벤트-이력-event_history) |
 | `session_list()` | ✓ | ✓ | 세션 목록 (이름, 역할, 방식, 상태, 작업 폴더, 만든 세션) |
 | `channel_post(to, text, reply_to?, kind?)` | ✓ | ✓ | **세션끼리 쓰는 기본 채널**에 메시지 보내기. 안 막힘 (보내고 바로 돌아옴). `to`는 세션 이름 하나/여러 개, 마스터·관리자는 `"*"`로 방송 → [세션 채널](#세션-채널-기본-공유-채널) |

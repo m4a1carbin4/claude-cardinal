@@ -52,6 +52,9 @@ class Adapter(Protocol):
         """event(channel_events 행)에 답장. 보낸 메시지 ID 목록 반환"""
         ...
 
+    # 선택: 이벤트와 무관하게 채널로 새 메시지를 보냄 (router_send). channel 은 채널 ID 또는 이름. 보낸 메시지 ID 목록 반환
+    # async def send_message(self, channel: str, text: str, files: list[OutboundFile]) -> list[str]: ...
+
     # 선택: 플랫폼에서 이전 대화를 직접 가져옴 (없으면 카디널 DB 기록만). slack 만 구현
     # async def history(self, event: dict, n: int, scope: str) -> list[dict]: ...
 

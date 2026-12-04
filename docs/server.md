@@ -490,7 +490,7 @@ local 채널 테스트 때 DB에 남은 그대로. 이벤트 `evt_71363e3e` (첨
 
 ### routes
 
-`(id, session_id, platform, channel, trigger, match, auto_reply, allow_bots, history, history_source, enabled, created_at)`. 테스트 때 실제 행:
+`(id, session_id, platform, channel, trigger, match, auto_reply, allow_bots, history, history_source, allow_send, enabled, created_at)`. 테스트 때 실제 행:
 
 | id | session | platform | channel | trigger | match | auto_reply |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -5,6 +5,7 @@ import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,9 @@ from .db import DB, now
 
 log = logging.getLogger("cardinal.router")
 
+SEND_RATE_MAX = 10        # 세션 하나가 SEND_RATE_WINDOW_S 동안 router_send 로 보낼 수 있는 횟수
+SEND_RATE_WINDOW_S = 60
+MAX_SEND_TEXT = 8000
 MAX_HISTORY = 100          # 라우트 history 상한의 최댓값
 HISTORY_TEXT_CLAMP = 2000  # 이력 한 줄(이벤트·답장) 글자 수 (넘으면 자름)
 MAX_ATTACHMENT_BYTES = 1024 * 1024 * 1024  # 1GB
@@ -235,6 +239,51 @@ class Router:
                 status, error = "failed", str(e)
                 self.db.finish_delivery(did, status, error)
         await self.publish({"type": "delivery", "event_id": ev["id"], "session": name, "status": status})
+
+    # ---------- 채널로 직접 보내기 (이벤트 답장이 아님) ----------
+
+    def send_targets(self, session_id: str) -> list[dict]:
+        return [{"route_id": r["id"], "platform": r["platform"], "channel": r["channel"]} for r in self.db.send_routes(session_id)]
+
+    async def send(self, me: dict, channel: str, text: str, files: list[OutboundFile], platform: str | None = None) -> dict:
+        """이 세션의 라우트 중 allow_send 가 켜져 있고 채널이 명시된 것에만 새 메시지를 보냄.
+        channel/platform 이 그 라우트와 일치해야 함 (플랫폼이 하나뿐이면 생략 가능). 못 보내면 PermissionError/LookupError"""
+        text = (text or "").strip()
+        if not text and not files:
+            raise ValueError("보낼 텍스트나 파일이 필요")
+        if len(text) > MAX_SEND_TEXT:
+            raise ValueError(f"메시지가 너무 긺 ({len(text)} > {MAX_SEND_TEXT}자)")
+        want = (channel or "").strip().lstrip("#")
+        routes = [r for r in self.db.send_routes(me["id"]) if r["channel"].strip().lstrip("#") == want
+                  and (platform is None or r["platform"] == platform)]
+        if not routes:
+            known = ", ".join(f"{r['platform']}:{r['channel']}" for r in self.db.send_routes(me["id"])) or "(없음)"
+            raise PermissionError(f"이 세션에 '{channel}' 로 직접 보내기를 허용한 라우트가 없음. 보낼 수 있는 곳: {known}")
+        if len({r["platform"] for r in routes}) > 1:
+            raise ValueError(f"플랫폼을 정해야 함 ({', '.join(sorted({r['platform'] for r in routes}))})")
+        route = routes[0]
+        since = (datetime.now(timezone.utc) - timedelta(seconds=SEND_RATE_WINDOW_S)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        if self.db.count_recent_posts(me["id"], since) >= SEND_RATE_MAX:
+            raise PermissionError(f"너무 많이 보냄 (1분에 {SEND_RATE_MAX}번까지)")
+        adapter = self.adapters.get(route["platform"])
+        rec = {"session_id": me["id"], "session_name": me["name"], "route_id": route["id"], "platform": route["platform"],
+               "channel": route["channel"], "text": text,
+               "files": [{"filename": f.filename, "size": len(f.data), "content_type": f.content_type} for f in files],
+               "external_ids": [], "error": None}
+        try:
+            if adapter is None or not hasattr(adapter, "send_message"):
+                raise RuntimeError(f"{route['platform']} 채널이 연결 안 돼 있거나 직접 보내기를 지원하지 않음")
+            # 받아 둔 이벤트에서 채널 ID 를 알면 그걸로 (이름 조회 API 를 안 거침)
+            target = self.db.channel_id_for(route["platform"], want) or route["channel"].strip()
+            rec["external_ids"] = await adapter.send_message(target, text, files)
+            rec["status"] = "sent"
+        except Exception as e:
+            rec["status"], rec["error"] = "failed", str(e)
+        saved = self.db.add_channel_post(rec)
+        await self.publish({"type": "post_saved", "post": saved})
+        if rec["status"] != "sent":
+            raise RuntimeError(rec["error"])
+        return saved
 
     # ---------- 이전 대화 ----------
 

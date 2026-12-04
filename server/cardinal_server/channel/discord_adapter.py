@@ -92,6 +92,27 @@ class DiscordAdapter:
         cid = int(channel_id)
         return self.client.get_channel(cid) or await self.client.fetch_channel(cid)
 
+    async def send_message(self, channel: str, text: str, files: list[OutboundFile]) -> list[str]:
+        """새 메시지 (답장 아님). channel: 채널 ID 또는 이름 (이름이 여러 서버에 겹치면 ID 로)"""
+        if channel.isdigit():
+            target = await self._channel(channel)
+        else:
+            name = channel.lstrip("#")
+            found = [c for g in self.client.guilds for c in g.text_channels if c.name == name]
+            if not found:
+                raise RuntimeError(f"디스코드 채널을 못 찾음: {channel} (봇이 들어가 있는 서버의 텍스트 채널만)")
+            if len(found) > 1:
+                raise RuntimeError(f"같은 이름의 채널이 여러 서버에 있음: {channel} (라우트에 채널 ID 로 적어)")
+            target = found[0]
+        chunks = split_text(text, MAX_LEN)
+        batches = [files[i : i + MAX_FILES] for i in range(0, len(files), MAX_FILES)]
+        ids: list[str] = []
+        for i in range(max(len(chunks), len(batches), 1)):
+            dfiles = [discord.File(io.BytesIO(f.data), filename=f.filename) for f in batches[i]] if i < len(batches) else []
+            sent = await target.send(content=chunks[i] if i < len(chunks) else None, files=dfiles)
+            ids.append(str(sent.id))
+        return ids
+
     async def send_reply(self, event: dict, text: str, files: list[OutboundFile]) -> list[str]:
         channel = await self._channel(event["channel_id"])
         chunks = split_text(text, MAX_LEN)

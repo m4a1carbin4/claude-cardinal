@@ -1,10 +1,12 @@
 import type { RouteInput } from '../types';
 
-export const emptyRoute = (): RouteInput => ({ platform: '*', channel: null, trigger: null, match: 'prefix', auto_reply: false, allow_bots: false, history: 0, history_source: 'slack' });
+export const emptyRoute = (): RouteInput => ({ platform: '*', channel: null, trigger: null, match: 'prefix', auto_reply: false, allow_bots: false, history: 0, history_source: 'slack', allow_send: false });
 
 // 라우트 하나 입력 (채널명 + 트리거 + 매칭 방식 + 자동 답장 + 봇 메시지)
 export function RouteFields({ value, onChange }: { value: RouteInput; onChange: (r: RouteInput) => void }) {
   const set = (patch: Partial<RouteInput>) => onChange({ ...value, ...patch });
+  // 직접 보내기는 플랫폼과 채널이 정해진 라우트에서만
+  const canSend = value.platform !== '*' && !!value.channel?.replace(/^[#\s]+/, '');
   return (
     <div className="route-fields">
       <label>
@@ -55,6 +57,15 @@ export function RouteFields({ value, onChange }: { value: RouteInput; onChange: 
           value={value.history}
           onChange={(e) => set({ history: Math.max(0, Math.min(100, Math.floor(Number(e.target.value) || 0))) })}
         />
+      </label>
+      <label className="check" title="이 세션이 이벤트 답장과 별개로, 이 라우트에 적힌 채널로 직접 새 메시지를 보낼 수 있음 (router_send). 플랫폼과 채널을 정해야 켤 수 있음">
+        <input
+          type="checkbox"
+          checked={value.allow_send && canSend}
+          disabled={!canSend}
+          onChange={(e) => set({ allow_send: e.target.checked })}
+        />
+        이 채널로 직접 보내기 허용
       </label>
       <label title="슬랙: 슬랙에서 직접 가져옴 (연결 전 대화·스레드 포함, 앱에 history 읽기 권한 필요, 안 되면 카디널 기록으로). 카디널 기록: 서버가 받아 둔 것만">
         이전 대화 출처

@@ -22,6 +22,20 @@ class LocalAdapter:
     async def stop(self) -> None:
         pass
 
+    async def send_message(self, channel: str, text: str, files: list[OutboundFile]) -> list[str]:
+        await self.publish(
+            {
+                "type": "post",
+                "channel": channel,
+                "text": text,
+                "files": [
+                    {"filename": f.filename, "content_type": f.content_type, "data": base64.b64encode(f.data).decode()}
+                    for f in files
+                ],
+            }
+        )
+        return []
+
     async def send_reply(self, event: dict, text: str, files: list[OutboundFile]) -> list[str]:
         await self.publish(
             {

@@ -55,6 +55,7 @@ COMMON_PROMPT = """
 너는 카디널(Cardinal) 서버가 Claude Agent SDK 로 띄운 세션 "{name}" 이고 레벨은 {role} 이다 (tmux/터미널 없음).
 
 `[cardinal:event <이벤트ID>]` 로 시작하는 메시지는 외부 채널(디스코드·슬랙 등)에서 온 이벤트다.
+이벤트 답장이 아니라 채널에 새 메시지(알림·보고)를 보내야 하면 `router_send_targets` 로 보낼 수 있는 채널을 보고 `router_send` (channel, text, files) 로 보낸다. 목록에 없는 채널엔 못 보낸다.
 이벤트 메시지에 `이전 대화:` 줄이 있으면 맥락이 필요할 때 `mcp__cardinal__event_history` 로 그 채널의 지난 대화를 한 번에 n개 불러올 수 있다 (줄에 적힌 최대 개수까지).
 그 이벤트에 답할 때는 응답 텍스트만으로는 전달되지 않는다. 반드시 `mcp__cardinal__reply` 도구로 보내라
 (event_id, text, files: 첨부할 로컬 파일 경로 목록, 최대 10개·각 10MB). 이벤트 첨부파일은 메시지에 적힌 로컬 경로에 있다.
