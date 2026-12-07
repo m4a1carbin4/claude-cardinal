@@ -558,14 +558,21 @@ Full DDL in `db.py:SCHEMA`. Column meanings:
 | GET | `/api/sessions/<name>/events?limit=` | DB `session_events` |
 | GET/POST | `/api/sessions/<name>/routes` | DB `routes` |
 | DELETE | `/api/routes/<id>` | DB |
-| GET | `/api/health` | `{ok, channels: {local, discord: off/connecting/ready/failed: …}, sessions}` |
+| POST | `/api/sessions/<name>/interrupt`, `/restart` | SDK sessions: interrupt the turn / restart continuing the conversation (`{resume, sdk}`). See [SDK mode](sdk-mode.en.md) |
+| GET/POST | `/api/sessions/<name>/pending[/<id>]`, `/mcp[/<server>]`, `/model`, `/permission-mode`, `/context`, `/turns` | SDK sessions: pending questions/permissions, MCP status, model·permission mode, context usage, turn log. See [SDK mode](sdk-mode.en.md) |
+| GET | `/api/bus?limit=&session=&thread=` | messages on the default session-to-session channel (session channel) + delivery results. Web UI `/#bus` |
+| GET | `/api/channel/posts?limit=` | what sessions sent straight to a channel with `router_send` ([Cardinal MCP](mcp.en.md#posting-to-a-channel-directly-router_send)) |
+| GET | `/api/events/<id>/history?session=&n=&scope=` | the n channel messages before that event (capped by the route's `history`; Slack is queried directly and attachments are downloaded). See [Cardinal MCP](mcp.en.md#channel-event-history-event_history) |
+| WS | `/ws/sdk/<name>` | live SDK session conversation (also takes commands) |
+| GET | `/stage`, `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | the stage page, voices and TTS. See [Stage](stage.en.md) |
+| GET | `/api/health` | `{ok, channels: {local, discord, slack: off/connecting/ready/failed: …}, sessions, sdk, admin, ide_host}` |
 | GET | `/api/events?limit=` | DB channel events + deliveries + replies |
 | POST | `/api/channel/inbound` | Flow C (local) |
 | POST | `/api/events/<id>/reply` | Flow D (multipart: text, session, files); max 10 files, 10MB each |
 | WS | `/ws/term/<name>?cols=&rows=[&readonly=1]` | Flow F |
 | WS | `/ws/events` | Flow F |
-| WS | `/ws/channel` | Flow F + local input |
-| POST | `/mcp/worker`, `/mcp/master` | Cardinal MCP (streamable HTTP, stateless). Session key required; `GET` → 405. See [Cardinal MCP](mcp.en.md) |
+| WS | `/ws/channel` | Flow F + local input (also `bus`, `bus_delivery`, `post_saved`, `post`) |
+| POST | `/mcp/worker`, `/mcp/master`, `/mcp/admin` | Cardinal MCP (streamable HTTP, stateless). Session key required; `GET` → 405. See [Cardinal MCP](mcp.en.md) |
 | GET/POST/PUT/DELETE | `/api/drive…`, `POST /api/sessions/<name>/attachments` | webdrive (list·download·text read/write·upload·folders·move·delete, request attachments). `attachments` on send. See [webdrive](drive.en.md) |
 
 ---

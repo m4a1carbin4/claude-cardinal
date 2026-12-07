@@ -113,6 +113,24 @@ settings:
 - 파일 한도는 CLI·답장 API 의 기존 한도(10개, 각 10MB)를 그대로 씀.
 - 돌려받는 ID 는 보낸 메시지 ts 들과 올린 파일 ID.
 
+## 이전 대화 (슬랙에서 직접)
+
+라우트 `history` 가 켜져 있고 `history_source` 가 `slack`(기본)이면 `event_history` 가 카디널 기록이 아니라 슬랙 API 로 직접 읽음.
+
+- 스레드 안 이벤트면 `conversations.replies`, 채널 본문이면 `conversations.history` (`scope`: `auto` / `thread` / `channel`). 그 이벤트보다 먼저 온 것 n개, 오래된 것부터.
+- 이 봇이 보낸 메시지는 `from_me: true`, 작성자 `나(카디널 봇)`.
+- 첨부파일은 카디널이 내려받아 `<CARDINAL_HOME>/inbox/_history/slack/<채널>/<파일ID>_<이름>` 에 저장하고 `attachments[].local_path` 로 줌 (같은 파일은 다시 안 받음, 한 번에 20개, 실패는 `error`). `files:read` 필요.
+- 슬랙 호출이 실패하면(권한 부족 `missing_scope`, 봇이 채널에 없음, 호출 제한 등) 카디널이 받아 둔 기록으로 대신하고 `note` 에 이유를 적음. 필요한 권한은 위 manifest 의 `*:history`.
+- 자세한 건 [카디널 MCP](mcp.md#채널-이벤트-이력-event_history).
+
+## 채널로 직접 보내기
+
+라우트 `allow_send` 가 켜진 (채널이 명시된) 슬랙 라우트가 있으면 그 세션이 `router_send` 로 이벤트 없이 그 채널에 새 메시지를 보냄. `chat.postMessage` (채널 이름이면 `conversations.list` 로 ID 를 찾음), 파일은 `files_upload_v2`. 기록은 `/api/channel/posts`. 자세한 건 [카디널 MCP](mcp.md#채널로-직접-보내기-router_send).
+
+## 서버가 여럿일 때
+
+슬랙 앱 하나(앱 토큰 하나)에 Socket Mode 연결이 여러 개 붙으면 이벤트가 연결들에 **나뉘어** 전달돼서 서버끼리 이벤트를 가져감. 카디널 서버마다 **슬랙 앱을 따로** 만들고, 그 앱의 봇 토큰(`xoxb-`)과 앱 토큰(`xapp-`)을 짝으로 넣을 것 (서로 다른 앱의 토큰을 섞으면 안 됨).
+
 ## 파일
 
 | 파일 | |
@@ -126,4 +144,4 @@ settings:
 - 슬랙 API 를 가짜로 바꿔서: 채널 메시지·멘션 중복·봇 메시지·수정 이벤트·스레드·DM+파일 변환, 라우트 매칭(mention, prefix), 4000자 나누기, 스레드 답장, DM 답장, 파일 올리기 인자
 - 로컬 HTTP 서버로 첨부 받기 (Bearer 토큰, 로그인 페이지면 오류)
 - 가짜 토큰으로 서버 시작 → 서버는 뜨고 `slack: failed: SlackApiError: invalid_auth`
-- **실제 슬랙 워크스페이스로는 아직 안 돌려봄** (토큰 없음)
+- 실제 슬랙 워크스페이스에 연결해 돌리는 중 (이벤트 받기·답장). 이전 대화 직접 조회·첨부 내려받기·`router_send` 는 가짜 어댑터로만 확인, 실제 슬랙으로는 아직 안 돌려봄
