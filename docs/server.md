@@ -558,14 +558,21 @@ local 채널 테스트 때 DB에 남은 그대로. 이벤트 `evt_71363e3e` (첨
 | GET | `/api/sessions/<이름>/events?limit=` | DB `session_events` |
 | GET/POST | `/api/sessions/<이름>/routes` | DB `routes` |
 | DELETE | `/api/routes/<id>` | DB |
-| GET | `/api/health` | `{ok, channels: {local, discord: off/connecting/ready/failed: …}, sessions}` |
+| POST | `/api/sessions/<이름>/interrupt`, `/restart` | SDK 세션 턴 중단 / 대화 이어서 다시 시작 (`{resume, sdk}`). [SDK 모드](sdk-mode.md) |
+| GET/POST | `/api/sessions/<이름>/pending[/<id>]`, `/mcp[/<서버>]`, `/model`, `/permission-mode`, `/context`, `/turns` | SDK 세션: 답 기다리는 질문·권한, MCP 상태, 모델·권한 모드, 컨텍스트 사용량, 턴 기록. [SDK 모드](sdk-mode.md) |
+| GET | `/api/bus?limit=&session=&thread=` | 세션끼리 주고받는 기본 채널(세션 채널) 메시지 + 전달 결과. 웹 UI `/#bus` |
+| GET | `/api/channel/posts?limit=` | 세션이 `router_send` 로 채널에 직접 보낸 기록 ([카디널 MCP](mcp.md#채널로-직접-보내기-router_send)) |
+| GET | `/api/events/<id>/history?session=&n=&scope=` | 그 이벤트보다 먼저 온 채널 대화 n개 (라우트 `history` 상한, 슬랙은 직접 조회 + 첨부 내려받기). [카디널 MCP](mcp.md#채널-이벤트-이력-event_history) |
+| WS | `/ws/sdk/<이름>` | SDK 세션 실시간 대화 (명령도 받음) |
+| GET | `/stage`, `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | 스테이지 페이지와 목소리·TTS. [스테이지](stage.md) |
+| GET | `/api/health` | `{ok, channels: {local, discord, slack: off/connecting/ready/failed: …}, sessions, sdk, admin, ide_host}` |
 | GET | `/api/events?limit=` | DB 채널 이벤트 + 전달 + 답장 |
 | POST | `/api/channel/inbound` | 흐름 C (local) |
 | POST | `/api/events/<id>/reply` | 흐름 D (멀티파트: text, session, files). 최대 10개, 각 10MB |
 | WS | `/ws/term/<이름>?cols=&rows=[&readonly=1]` | 흐름 F |
 | WS | `/ws/events` | 흐름 F |
-| WS | `/ws/channel` | 흐름 F + local 입력 |
-| POST | `/mcp/worker`, `/mcp/master` | 카디널 MCP (streamable HTTP, stateless). 세션 키 필요, `GET`은 405. [카디널 MCP](mcp.md) |
+| WS | `/ws/channel` | 흐름 F + local 입력 (`bus`, `bus_delivery`, `post_saved`, `post` 이벤트도) |
+| POST | `/mcp/worker`, `/mcp/master`, `/mcp/admin` | 카디널 MCP (streamable HTTP, stateless). 세션 키 필요, `GET`은 405. [카디널 MCP](mcp.md) |
 | GET/POST/PUT/DELETE | `/api/drive…`, `POST /api/sessions/<이름>/attachments` | 웹드라이브 (목록·받기·글 읽기/쓰기·올리기·폴더·옮기기·지우기, 요청 첨부). send의 `attachments`. [웹드라이브](drive.md) |
 
 ---

@@ -113,6 +113,24 @@ What the scopes do: `*:history` + `message.*` events = receive messages, `app_me
 - File limits are the existing CLI/reply API ones (10 files, 10MB each).
 - The returned IDs are the sent message ts values and uploaded file IDs.
 
+## Earlier conversation (directly from Slack)
+
+When the route's `history` is on and `history_source` is `slack` (default), `event_history` reads through the Slack API instead of Cardinal's own record.
+
+- `conversations.replies` for an event inside a thread, `conversations.history` for the channel body (`scope`: `auto` / `thread` / `channel`). Returns the n messages before the event, oldest first.
+- Messages sent by this bot get `from_me: true` and the author `나(카디널 봇)`.
+- Attached files are downloaded by Cardinal to `<CARDINAL_HOME>/inbox/_history/slack/<channel>/<fileId>_<name>` and returned as `attachments[].local_path` (the same file is not downloaded twice, 20 per call, failures get `error`). Needs `files:read`.
+- If the Slack call fails (missing scope `missing_scope`, bot not in the channel, rate limit, …) Cardinal falls back to its recorded history and says why in `note`. The scope needed is `*:history` from the manifest above.
+- Details: [Cardinal MCP](mcp.en.md#channel-event-history-event_history).
+
+## Posting to a channel directly
+
+If a session has a Slack route with `allow_send` on (and an explicit channel), it can post a new message to that channel with `router_send`, with no event. Uses `chat.postMessage` (a channel name is resolved to an ID with `conversations.list`) and `files_upload_v2` for files. Records are at `/api/channel/posts`. Details: [Cardinal MCP](mcp.en.md#posting-to-a-channel-directly-router_send).
+
+## Several servers
+
+When several Socket Mode connections share one Slack app (one app token), events are **distributed** across the connections, so servers steal events from each other. Make **a separate Slack app per Cardinal server** and put that app's bot token (`xoxb-`) and app token (`xapp-`) together (never mix tokens from different apps).
+
 ## Files
 
 | File | |
@@ -126,4 +144,4 @@ What the scopes do: `*:history` + `message.*` events = receive messages, `app_me
 - With the Slack API faked: channel message, duplicate mention, bot message, edit event, thread, DM + file conversion, route matching (mention, prefix), 4000-char split, thread reply, DM reply, file upload args
 - Attachment download against a local HTTP server (Bearer token, login page → error)
 - Server start with fake tokens → server up, `slack: failed: SlackApiError: invalid_auth`
-- **Not yet run against a real Slack workspace** (no tokens)
+- Running against a real Slack workspace (receiving events, replying). Direct history fetch, attachment download and `router_send` were checked only with a fake adapter, not yet against real Slack

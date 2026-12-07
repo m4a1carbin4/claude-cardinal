@@ -40,6 +40,11 @@ Claude Code 세션 여러 개 띄워놓고 쓰다 보니 관리가 귀찮아서,
 
 - **세션도 이벤트 받을 수 있게**
   카디널이 만든 세션은 옵션으로 특정 이벤트 메시지 받고, 답장은 한 채널로 모아서 보내기.
+  - 라우트 `history`: 에이전트가 그 채널의 이전 대화를 한 번에 n개 불러옴 (`event_history`). 슬랙은 슬랙에서 직접 조회하고 첨부파일도 내려받음.
+  - 라우트 `allow_send`: 채널이 명시된 라우트에 한해 이벤트와 무관하게 그 채널로 새 메시지 보내기 (`router_send`, 분당 10건 제한, 기록은 `/api/channel/posts`).
+
+- **세션끼리 쓰는 기본 채널**
+  세션들이 서로 메시지를 주고받는 공유 채널(`channel_post` / `channel_read`). 웹 UI "세션 채널" 화면(`/#bus`)에서 실시간으로 봄.
 
 ## 구조
 
@@ -65,6 +70,8 @@ Claude Code 세션 여러 개 띄워놓고 쓰다 보니 관리가 귀찮아서,
 - [관리자 세션: 서버가 켤 때마다 같은 대화로 띄우는 마스터 `cardinal`](docs/admin-session.md) ([English](docs/admin-session.en.md))
 - [스테이지: 캐릭터(아로나)로 관리자와 대화하는 `/stage` 페이지](docs/stage.md) ([English](docs/stage.en.md))
 - [카디널 MCP: 세션 안 모델이 카디널을 다루는 길](docs/mcp.md) ([English](docs/mcp.en.md))
+- [슬랙 채널: Socket Mode 봇 설정, 이전 대화·첨부](docs/slack.md) ([English](docs/slack.en.md))
+- [웹드라이브: 사람과 세션이 같이 쓰는 파일 공간](docs/drive.md) ([English](docs/drive.en.md))
 
 ## 할 일
 
@@ -82,7 +89,13 @@ Claude Code 세션 여러 개 띄워놓고 쓰다 보니 관리가 귀찮아서,
 - [x] SDK 모드: tmux 없이 서버 안 Claude Agent SDK 세션 (생성/재시작/중단, 질문 답하기, MCP, 실시간 웹소켓, 같은 채널)
 - [x] SDK 모드 웹 UI (대화 실시간, 질문/권한 답하기, MCP 상태, 설정·다시 시작)
 - [x] 카디널 MCP: 서버 안 MCP 하나를 tmux·SDK 세션이 같이 씀 (역할별 도구, 세션 키, 서버 재시작 때 다시 붙이기)
-- [ ] 디스코드·슬랙 실제 봇으로 돌려보기
+- [x] 슬랙 봇 실제 연결 (Socket Mode, 서버마다 앱 하나)
+- [x] 세션 간 기본 채널 (`channel_post` / `channel_read`) + 웹 UI 세션 채널 화면
+- [x] 라우트 `history` (이전 대화 n개 불러오기, 슬랙 직접 조회·첨부) / `allow_send` (`router_send`)
+- [x] Antigravity CLI(`agy`) 세션
+- [x] 웹드라이브, 스테이지(`/stage`), PWA 설치, VS Code 로 열기
+- [x] 웹 UI 모바일 최적화 (좌·우 접는 탭, 세션 상세 접기)
+- [ ] 디스코드 실제 봇으로 돌려보기
 - [ ] 카디널 캐릭터성
 
 ## 실행 방법
@@ -184,7 +197,9 @@ pnpm dev                               # 개발: http://localhost:5173, /api·/w
 
 세션 목록(실시간) · 새 세션(tmux / SDK, 에이전트 claude / agy, 작업 폴더, 신뢰 자동 수락, SDK 옵션, 라우트) · 세션별 터미널 / 메시지·키 보내기 / 결과 / 훅 이벤트 / 라우트 · SDK 세션은 대화(실시간, 질문·권한 답하기) / MCP / 설정 · 채널 이벤트→전달→답장 흐름과 local 메시지 넣기 · 디스코드 연결 상태.
 · 드라이브(파일 올리기·받기·편집, 세션 폴더 탭, 요청에 파일 첨부).
-주소 해시로 화면을 고를 수 있음: `/#s=<세션 이름>`, `/#channel`, `/#drive`. 자세한 건 [docs/web-ui.md](docs/web-ui.md).
+· 세션 채널(세션끼리 주고받는 기본 채널을 실시간으로).
+좁은 화면(모바일)에선 좌측 세션 목록과 우측 상태 메뉴가 가장자리 탭으로 접히고, 세션 상세의 정보·탭 줄도 접혀서 터미널·대화가 화면을 최대한 씀.
+주소 해시로 화면을 고를 수 있음: `/#s=<세션 이름>`, `/#channel`, `/#bus`, `/#drive`. 자세한 건 [docs/web-ui.md](docs/web-ui.md).
 
 ### SDK 모드 (tmux 없이)
 
