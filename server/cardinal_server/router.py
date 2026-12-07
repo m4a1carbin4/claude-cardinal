@@ -82,6 +82,12 @@ def format_delivery(ev: dict, route: dict, body: str, cli_path: Path) -> str:
     ]
     if route.get("trigger") or route["match"] == "mention":
         lines.append(f"트리거: {route.get('trigger') or '@멘션'} ({route['match']})")
+    if ev["platform"] == "slack" and ev.get("source_ts"):
+        # 이 이벤트를 일으킨 (멘션·prefix 등 트리거에 맞은) 슬랙 메시지의 ts. 스레드 안이면 그 스레드 ts 도
+        ts = f"슬랙 ts: {clean(ev['source_ts'])}"
+        if ev.get("thread_ts") and ev["thread_ts"] != ev["source_ts"]:
+            ts += f" · 스레드 ts: {clean(ev['thread_ts'])}"
+        lines.append(ts)
     lines += ["----", body or "(본문 없음)", "----"]
     atts = ev.get("attachments") or []
     if atts:
@@ -116,6 +122,10 @@ def _clip_item(i: dict) -> dict:
 
 def _history_item(e: dict) -> dict:
     item = {"id": e["id"], "at": e["received_at"], "author": clean(e.get("author")), "text": _clip(e.get("content"))}
+    if e.get("source_ts"):
+        item["ts"] = e["source_ts"]
+        if e.get("thread_ts"):
+            item["thread_ts"] = e["thread_ts"]
     atts = e.get("attachments") or []
     if atts:
         item["attachments"] = [

@@ -297,6 +297,8 @@ Matching is case-sensitive.
 
    The last line depends on the session. The one above is for a tmux session started without a server (CLI mode). Sessions on the Cardinal MCP (the default now; SDK always) get `답장: mcp__cardinal__reply 도구 (event_id=evt_…, text, files)`.
 
+   For Slack events a `슬랙 ts: <message ts>` line follows the trigger line, plus ` · 스레드 ts: <thread ts>` when the message is inside a thread. It is the ts of the very message that matched the route (mention, prefix, …) and fired the event, so the agent can point at it (continue a thread, anchor earlier history). The same values are `source_ts`/`thread_ts` in `GET /api/events` and `/ws/channel` events, and `ts`/`thread_ts` on `event_history` items (recorded-history side). Not added for Discord/local.
+
    Externally supplied values (body, author, channel/server names, attachment paths) have **control characters removed** except tab and newline (`clean`). tmux doesn't filter pasted content, so things like `ESC[201~` pass through. With real claude, Claude Code filtered it and no escape was reproduced, but this is defense in depth.
 
    The leading `[cardinal:event <ID>]` is the agreed marker. The session system prompt says messages starting with it are external events and only `mcp__cardinal__reply` (`cardinal reply` in CLI mode) reaches the channel.
