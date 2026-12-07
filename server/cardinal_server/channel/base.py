@@ -13,6 +13,7 @@ class InboundAttachment:
     url: str | None = None
     read: Callable[[], Awaitable[bytes]] | None = None  # 내용 가져오기 (어댑터가 채움)
     data: bytes | None = None  # 이미 내용이 있으면 (local)
+    id: str | None = None  # 플랫폼 쪽 파일 ID (이전 대화에서 같은 파일을 다시 받지 않게 캐시 키로)
 
 
 @dataclass

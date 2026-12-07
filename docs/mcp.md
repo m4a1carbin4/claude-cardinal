@@ -69,6 +69,7 @@ A: [cardinal:msg msg_cd34…] B → 너 · msg_ab12… 에 대한 결과 ...
 - **라우트 옵션 `history`** (0~100, 기본 0 = 못 불러옴): 이 라우트로 받은 이벤트에서 에이전트가 **한 번에** 불러올 수 있는 최대 개수. 라우트마다 따로 정함 (웹 UI 라우트 입력의 "이전 대화 불러오기 (최대 개수)", `route_add(history=…)`, `POST …/routes {"history": N}`)
 - 옵션이 켜진 라우트가 넘긴 이벤트 메시지엔 `이전 대화: …` 줄이 붙음 (도구 이름과 최대 개수). 이력을 입력에 **자동으로 붙이지는 않음**: 필요할 때만 불러서 입력이 안 부풀음
 - `event_history(event_id, n?, scope?)`: `n` 기본·최대 = 라우트의 `history`. 그 이벤트보다 **먼저 온** 메시지 n개를 오래된 것부터 돌려줌. 글은 한 건당 2000자까지만
+- **첨부파일**: 이력 항목에 파일이 있으면 `attachments` 에 `{filename, size, content_type, url, local_path | error}` 로 나옴. 슬랙에서 직접 가져올 때는 카디널이 파일을 내려받아 `<CARDINAL_HOME>/inbox/_history/slack/<채널>/<파일ID>_<이름>` 에 저장하고(같은 파일은 다시 안 받음) 그 경로를 `local_path` 로 줌. 한 번에 20개까지만 받고 나머지·실패한 것은 `error` 와 `url` 만. 파일 내려받기엔 봇에 `files:read` 권한이 필요. 받아 둔 기록(db)으로 대신할 때는 이벤트 때 저장한 `local_path` 를 그대로 줌
 - **라우트 옵션 `history_source`** (기본 `slack`): 
   - `slack`: 슬랙 API(`conversations.history` / `conversations.replies`)로 **슬랙에서 직접** 가져옴. 서버가 연결되기 전 대화, 사람이 올린 글, 카디널 봇이 보낸 글(`from_me`)이 다 나옴. 봇 권한 `channels:history`·`groups:history`·`im:history`·`mpim:history` 필요 (기본 manifest 에 있음). 안 되면(권한 없음, 채널에 안 들어감, 호출 제한 등) **카디널 기록으로 대신**하고 결과의 `note` 에 이유를 적음. 응답의 `source` 가 `slack` 인지 `db` 인지로 구분
   - `db`: 카디널이 받아 둔 이벤트(`channel_events`) + 각 이벤트에 나간 답장(`replies`)만. 서버 연결 중에 받은 것뿐
