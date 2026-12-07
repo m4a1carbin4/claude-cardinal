@@ -118,10 +118,16 @@ def _history_item(e: dict) -> dict:
     item = {"id": e["id"], "at": e["received_at"], "author": clean(e.get("author")), "text": _clip(e.get("content"))}
     atts = e.get("attachments") or []
     if atts:
-        item["attachments"] = [clean(a.get("local_path") or a.get("url")) for a in atts]
+        item["attachments"] = [
+            {k: clean(a.get(k)) if isinstance(a.get(k), str) else a.get(k) for k in ("filename", "size", "content_type", "local_path", "url", "error") if a.get(k) is not None}
+            for a in atts
+        ]
     if e.get("replies"):
         item["replies"] = [{"at": r["created_at"], "text": _clip(r["text"])} for r in e["replies"]]
     return item
+
+
+HISTORY_MAX_FILES = 20  # 한 번 조회에서 내려받는 첨부 수 (넘으면 나머지는 주소만)
 
 
 class Router:
@@ -308,6 +314,7 @@ class Router:
         if d.get("route_history_source") != "db" and adapter is not None and hasattr(adapter, "history"):
             try:
                 items = await adapter.history(ev, n, scope)
+                await self._history_files(ev, items)
                 return {**out, "source": ev["platform"], "scope": scope, "count": len(items), "events": [_clip_item(i) for i in items]}
             except Exception as e:
                 # 권한(missing_scope)·채널에 없음·호출 제한 등. 기록으로 대신하되 이유를 알려 줌
@@ -316,6 +323,40 @@ class Router:
                 out["note"] = f"{ev['platform']} 에서 직접 못 가져와서 카디널이 받아 둔 기록으로 대신함 ({why})"
         events = self.db.event_history(ev, n)
         return {**out, "source": "db", "count": len(events), "events": [_history_item(e) for e in events]}
+
+    async def _history_files(self, ev: dict, items: list[dict]) -> None:
+        """플랫폼에서 가져온 이력 항목의 첨부(_files)를 내려받아 attachments 로 바꿈.
+        파일 ID 로 캐시해서 같은 파일은 다시 안 받음. 크기 제한·개수 제한(HISTORY_MAX_FILES)을 넘으면 주소만 줌"""
+        folder = self.settings.inbox / "_history" / _safe_name(ev["platform"]) / _safe_name(ev["channel_id"])
+        left = HISTORY_MAX_FILES
+        for item in items:
+            atts = item.pop("_files", None)
+            if not atts:
+                continue
+            out = []
+            for a in atts:
+                rec: dict[str, Any] = {"filename": clean(a.filename), "size": a.size, "content_type": a.content_type, "url": a.url}
+                path = folder / f"{_safe_name(a.id or secrets.token_hex(3))}_{_safe_name(a.filename)}"
+                try:
+                    if path.exists():
+                        rec["local_path"] = str(path)
+                    elif left <= 0:
+                        rec["error"] = f"한 번에 {HISTORY_MAX_FILES}개까지만 내려받음 (url 로 직접)"
+                    else:
+                        if a.size and a.size > MAX_ATTACHMENT_BYTES:
+                            raise ValueError(f"{MAX_ATTACHMENT_BYTES // 1024 // 1024}MB 초과")
+                        data = a.data if a.data is not None else (await a.read() if a.read else None)
+                        if data is None:
+                            raise ValueError("내용 없음")
+                        left -= 1
+                        folder.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(data)
+                        rec["local_path"] = str(path)
+                        rec["size"] = len(data)
+                except Exception as e:  # 첨부 하나 실패해도 이력은 줌
+                    rec["error"] = str(e)
+                out.append({k: v for k, v in rec.items() if v is not None})
+            item["attachments"] = out
 
     # ---------- 답장 ----------
 

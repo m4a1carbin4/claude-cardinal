@@ -205,7 +205,7 @@ class SlackAdapter:
                 return await r.read()
 
         return InboundAttachment(filename=f.get("name") or f.get("id") or "file", size=f.get("size"),
-                                 content_type=f.get("mimetype"), url=f.get("permalink") or url, read=read)
+                                 content_type=f.get("mimetype"), url=f.get("permalink") or url, read=read, id=f.get("id"))
 
     # ---------- 이전 대화 (슬랙에서 직접) ----------
 
@@ -223,9 +223,10 @@ class SlackAdapter:
                 "text": plain_text(message_text(m))}
         if mine:
             item["from_me"] = True
-        files = [f.get("permalink") or f.get("url_private") for f in m.get("files") or [] if f.get("mode") != "tombstone"]
+        # 첨부는 InboundAttachment 로 넘김. 내려받아 저장하는 건 부르는 쪽(router)이 함
+        files = [self._attachment(f) for f in m.get("files") or [] if f.get("mode") != "tombstone"]
         if files:
-            item["attachments"] = files
+            item["_files"] = files
         return item
 
     async def history(self, event: dict, n: int, scope: str = "auto") -> list[dict]:
