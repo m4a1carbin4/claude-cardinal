@@ -28,11 +28,12 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 
 ## 흐름
 
-1. 페이지가 `/api/health`에서 관리자 이름을 받고 `/ws/sdk/<관리자>`에 붙음
-2. 입력한 말은 `[스테이지] <말>`로 보냄. 관리자 프롬프트에 이 표시가 붙은 말엔 짧게, 마크다운 없이, `[emo:NN]` 표정을 붙여 답하라고 적혀 있음
-3. 서버가 턴이 시작될 때 `turn_start`(`origin`, `prompt`)를 보냄 → 페이지가 지금 턴이 스테이지에서 온 건지 앎
-4. 스테이지 턴의 답(`AssistantMessage`의 글)만 말풍선으로 읽음. 다른 곳(웹 대화 탭, 채널, MCP)에서 시킨 일의 답은 왼쪽 기록에만 남음. `다른 곳 대화도 읽기`를 켜면 그것도 읽음
-5. 답 → 대사: 코드 블록은 "(코드는 대화 탭에서)"로 바꾸고, 표·가로줄은 빼고, 마크다운 기호를 지우고, 문단마다 한 덩어리(160자 넘으면 문장 끝에서 자름). `[emo:NN]`은 그 문단부터 표정 번호
+1. 페이지가 `/api/health`에서 관리자 상태를 확인하고 `/ws/stage`에 붙음 (기본: tmux 이중화 관리자 `cardinal-claude` + `cardinal-agy`, `CARDINAL_ADMIN_BACKEND=sdk`면 레거시 SDK 관리자로 브리지)
+2. 패널 상단의 `Claude` / `agy` 버튼으로 요청 대상 세션을 교차 선택 가능. 선택하지 않으면 이전 마지막 사용 세션(`admin_state.json`, 최초 기본값 `claude`)으로 전달됨
+3. 서버(`AdminManager`)가 `[스테이지] <말>` 형식으로 활성 tmux 관리자 세션에 전달하며, 다른 에이전트에서 전환·승계된 경우 미동기화 공유 대화 요약과 공유 작업 위치(`/sessions/cardinal/NOTES.md`, `stage-history.md`)를 `[인수인계]` 헤더로 함께 넘김
+4. 서버가 트랜스크립트(Claude `.jsonl` / agy `transcript.jsonl`)를 실시간 감시해 텍스트 블록이 생길 때마다 `message`로 스트리밍 → 스테이지가 말풍선·표정(`[emo:NN]`)·TTS로 재생하고, 완료된 턴은 공유 기록(`/sessions/cardinal/stage-history.md`)에 저장함
+5. **클로드 사용량 소진 시 자동 승계**: `claude` 턴의 응답 또는 tmux 화면에서 한도/사용량 소진이 감지되면 원시 오류 대신 `failover` 이벤트를 보내고, 활성 세션을 `agy`로 자동 전환해 직전 작업 맥락과 함께 동일 요청을 `cardinal-agy`로 이어 처리함
+6. 답 → 대사: 코드 블록은 "(코드는 대화 탭에서)"로 바꾸고, 표·가로줄은 빼고, 마크다운 기호를 지우고, 문단마다 한 덩어리(160자 넘으면 문장 끝에서 자름). `[emo:NN]`은 그 문단부터 표정 번호
 
 그 밖에:
 
@@ -239,7 +240,8 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 | `web/src/asr/listen.ts` | 마이크를 열어 둔 채 16kHz 로 받아 말소리 구간 자르기 (누르는 동안·계속 듣기) |
 | `web/src/stage/` | BA-REA 캐릭터 스테이지 모듈 (`src/` 그대로 + `panelToggle.ts`). 고칠 땐 BA-REA 쪽과 맞출 것 |
 | `web/vite.config.ts` | `stage.html` 빌드 입력, 개발 서버 `/stage-assets`·`/stage-tts` 프록시 |
-| `server/cardinal_server/app.py` | `/stage`, `/stage-assets/…`, `/stage-tts/{engine,models}/…`, `/api/stage/tts/…`, `/api/stage/voices…` |
+| `server/cardinal_server/admin.py` | tmux 이중화 관리자(`claude`+`agy`) 관리, 트랜스크립트 스트리밍, 공유 기록(`stage-history.md`), 클로드 한도 소진 감지·`agy` 자동 승계 |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage/admin/*`, `/stage`, `/stage-assets/…`, `/stage-tts/{engine,models}/…`, `/api/stage/tts/…`, `/api/stage/voices…` |
 | `server/cardinal_server/sdk.py` | `turn_start` 이벤트, 관리자 프롬프트의 스테이지 규칙·표정 목록 |
 | `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_TTS_*` |
 

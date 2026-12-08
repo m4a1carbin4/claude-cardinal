@@ -49,6 +49,64 @@ body {
   font-weight: 400;
 }
 
+.st-admin {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.st-admin[hidden] {
+  display: none;
+}
+.st-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid #cdd5e7;
+  border-radius: 999px;
+  background: #f1f4fb;
+  color: #3a4866;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.st-agent.on {
+  border-color: #2f5fd0;
+  background: #2f5fd0;
+  color: #fff;
+  font-weight: 600;
+}
+.st-agent.exhausted {
+  border-color: #d97706;
+  background: #fef3c7;
+  color: #92400e;
+}
+.st-agent.on.exhausted {
+  background: #c2410c;
+  border-color: #c2410c;
+  color: #fff;
+}
+.st-mini {
+  padding: 2px 7px;
+  border: 1px solid #cdd5e7;
+  border-radius: 6px;
+  background: #fff;
+  color: #3b5bab;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.st-mini:hover {
+  background: #e8ecf8;
+}
+.log-row.failover {
+  background: #fff4e5;
+  color: #9a3412;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .dot {
   width: 8px;
   height: 8px;

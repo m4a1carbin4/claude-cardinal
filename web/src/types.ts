@@ -258,12 +258,32 @@ export interface BusMessage {
   deliveries: BusDelivery[];
 }
 
+export interface AdminAgentInfo {
+  name: string;
+  agent: 'claude' | 'agy';
+  alive: boolean;
+  state: State;
+  tool?: string | null;
+  detail?: string | null;
+  exhausted?: { at: string; reason: string } | null;
+}
+
 export interface Health {
   ok: boolean;
   channels: { local: string; discord: string; slack?: string };
   sessions: number;
   sdk?: { enabled: boolean; default_backend: Backend; alive: number };
-  admin?: { name: string; state: State; alive: boolean } | null; // 관리자 세션 (SDK 모드)
+  admin?: {
+    name: string;
+    base?: string;
+    backend?: 'tmux' | 'sdk';
+    active?: 'claude' | 'agy';
+    last_used?: 'claude' | 'agy';
+    state: State;
+    alive: boolean;
+    any_alive?: boolean;
+    agents?: Record<'claude' | 'agy', AdminAgentInfo>;
+  } | null; // 관리자 세션 (기본: tmux claude+agy 이중화)
   ide_host?: string | null; // 'VS Code 로 열기' 기본 SSH 대상 (CARDINAL_IDE_HOST)
 }
 

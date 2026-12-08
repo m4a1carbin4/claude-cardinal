@@ -761,16 +761,21 @@ class SdkManager:
                 self.db.update_sdk_session(row["id"], alive=False, state="ended", state_at=now(),
                                            last_event="SessionEnd", detail="서버가 재시작됨 (restart 로 이어서 시작)")
             sess.state, sess.event = "ended", "SessionEnd"
-            if (row.get("sdk_options") or {}).get("resume_on_start"):
+            opts = row.get("sdk_options") or {}
+            # tmux 이중화 관리자 모드에서는 예전 SDK 관리자 세션을 자동으로 안 띄움
+            if opts.get("admin") and self.settings.admin_backend != "sdk":
+                continue
+            if opts.get("resume_on_start"):
                 self._resume.append(sess)
-        self.ensure_admin()
+        if self.settings.admin_backend == "sdk":
+            self.ensure_admin()
         self.on_change()
 
     def ensure_admin(self) -> None:
-        """관리자 세션(settings.admin): 없으면 만들고, 서버 켤 때마다 같은 대화로 이어서 띄움 (resume_when_serving).
-        카디널 저장소를 작업 폴더로 쓰는 마스터. 기록(행)은 하나를 계속 씀 → 세션 ID 가 안 바뀜"""
+        """관리자 세션(settings.admin): CARDINAL_ADMIN_BACKEND=sdk 일 때만 단일 SDK 관리자 띄움.
+        기본(tmux)은 AdminManager 가 claude+agy 이중 tmux 관리자로 띄움."""
         name = self.settings.admin
-        if not name:
+        if not name or self.settings.admin_backend != "sdk":
             return
         row = self.db.session_by_name(name)
         if row and row.get("backend") != "sdk":
@@ -802,6 +807,8 @@ class SdkManager:
 
     @property
     def admin(self) -> "SdkSession | None":
+        if self.settings.admin_backend != "sdk":
+            return None
         s = self.sessions.get(self.settings.admin or "")
         return s if s and s.admin else None
 

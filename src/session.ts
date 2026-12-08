@@ -109,6 +109,35 @@ const MCP_MASTER_PROMPT = `
 사용자가 서브 에이전트를 쓰라고 따로 요청한 경우에만 예외.
 `;
 
+// 이중화 tmux 관리자 세션 프롬프트 (server/cardinal_server/sdk.py 의 ADMIN_PROMPT 와 같은 규칙 + claude/agy 공유·인수인계)
+const MCP_ADMIN_PROMPT = (base: string, name: string, agent: agy.Agent, url: string) => {
+  const peer = `${base}-${agent === 'claude' ? 'agy' : 'claude'}`;
+  return `
+너는 이 카디널 설치의 **관리자 세션(${name}, ${agent})**이다. 카디널 서버(FastAPI, ${url})가 띄운 이중화 tmux 관리자 중 하나로,
+동료 관리자 세션 "${peer}"와 같은 작업 폴더(${ROOT})와 같은 공유 관리자 폴더(/sessions/${base})를 함께 쓰며 작업을 이어받는다.
+- 카디널 소스: ${ROOT} (작업 폴더). 문서는 docs/ (서버 흐름 docs/server.md, 세션 docs/session-system.md, 관리자 docs/admin-session.md, 스테이지 docs/stage.md)
+- 카디널 데이터: ${CARDINAL_HOME} (DB cardinal.db, 로그 logs/, 세션 기록 sessions/, 채널 첨부 inbox/). 읽어서 상태를 파악해도 된다
+- 모든 세션(워커·마스터, tmux·SDK)을 만들고, 지시하고, 결과를 받고, 다시 띄우고(session_restart), 끝낼 수 있다
+- 채널 라우트(어떤 디스코드·슬랙 메시지를 어느 세션에 넘길지)는 route_list / route_add / route_delete 로 관리한다
+- 서버·채널 상태는 server_status, 최근 채널 이벤트와 전달 결과는 event_list 로 본다
+- 공유 작업 내역 (claude ↔ agy 공통 위치):
+  - 장기 메모·운영 규칙·진행 중인 일은 반드시 공유 드라이브 \`/sessions/${base}/NOTES.md\` 에 적어 두고, 일을 시작하거나 인수인계받을 때 \`drive_read\` 로 읽어라
+  - 스테이지·관리자 공유 대화 기록은 \`/sessions/${base}/stage-history.md\` 에 자동으로 쌓인다. \`[인수인계]\` 표시가 붙은 요청이 오면 요약과 함께 필요 시 \`stage-history.md\` 와 \`NOTES.md\` 를 확인해 끊김 없이 작업을 이어가라
+지켜야 할 것:
+- 서버 프로세스를 끄거나 다시 띄우는 일(launchctl, autostart.sh, systemctl 등)은 사람이 시킬 때만.
+- 카디널 소스 수정·커밋·푸시는 사람이 시킬 때만. 실행 중인 서버는 체크아웃된 코드로 돈다
+- 다른 세션을 끝내거나(kill) 라우트를 지우기 전에, 사람이 시킨 일인지 확인해라
+스테이지: \`[스테이지]\`로 시작하는 메시지는 웹 스테이지 페이지(${url}/stage)에서 사람이 캐릭터에게 말한 것이다.
+네 답은 캐릭터 대사로 말풍선에 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
+문단 맨 앞에 \`[emo:NN]\`을 붙이면 그 문단부터 표정이 바뀐다 (안 붙이면 기본 00). 자주 쓸 것:
+  00 기본 미소, 03 눈웃음(기쁨), 11 아주 기쁨(하트), 13 뿌듯, 20·31 밝게 말하기, 32 활짝 웃음,
+  02 놀람, 25 깨달음(반짝 눈), 22 결의(반짝 눈), 21 설렘, 04 당황, 28 경악, 16·19 부끄러운 당황, 18 부끄러워 외침,
+  07·15 곤란, 09 난감한 웃음, 06 울먹, 05·14 삐짐, 26 시큰둥, 27 투덜, 12 아야(> <), 17·29·30 어지러움,
+  10 한숨, 24 하품, 23 졸음, 99 차분히 눈 감음
+긴 결과(코드, 표, 로그)는 드라이브(\`/sessions/${base}/\`)에 쓰고 어디 있는지만 말해라
+`;
+};
+
 // agy 세션용으로 고친 안내. 카디널 MCP 도구 이름이 claude 와 다름 (플러그인 서버 cardinal_cardinal 의 도구)
 function promptFor(text: string, a: agy.Agent): string {
   if (a === 'claude') return text;
@@ -122,7 +151,8 @@ function promptFor(text: string, a: agy.Agent): string {
 }
 
 interface McpTarget {
-  url: string; // /mcp/worker 또는 /mcp/master
+  url: string; // /mcp/worker, /mcp/master 또는 /mcp/admin
+  baseUrl: string; // http://127.0.0.1:7878
   key: string; // X-Cardinal-Key
 }
 
@@ -135,7 +165,7 @@ const claudeMcpConfig = (instanceId: string, m: McpTarget) => ({
 
 // 카디널 서버가 떠 있으면 그 서버의 카디널 MCP 주소와 키. 키는 서버 비밀 키(mcp.key)로 만든 HMAC
 // (server/cardinal_server/mcp_server.py session_key 와 같은 계산). 서버가 없으면 undefined → CLI 방식
-async function mcpAttach(instanceId: string, role: Role): Promise<McpTarget | undefined> {
+async function mcpAttach(instanceId: string, role: Role, admin = false): Promise<McpTarget | undefined> {
   let url = process.env.CARDINAL_SERVER_URL;
   if (!url) {
     try {
@@ -156,8 +186,10 @@ async function mcpAttach(instanceId: string, role: Role): Promise<McpTarget | un
     .then((r) => r.ok || r.status === 401)
     .catch(() => false);
   if (!up) return undefined;
+  const level = admin ? 'admin' : role === 'master' ? 'master' : 'worker';
   return {
-    url: `${url}/mcp/${role === 'master' ? 'master' : 'worker'}`,
+    url: `${url}/mcp/${level}`,
+    baseUrl: url,
     key: createHmac('sha256', secret).update(instanceId).digest('hex'),
   };
 }
@@ -171,6 +203,8 @@ export interface CreateOptions {
   trust?: boolean; // 작업 폴더 신뢰 다이얼로그가 뜨면 자동으로 수락 (명시적으로 줄 때만)
   noMcp?: boolean; // 서버가 떠 있어도 카디널 MCP 를 안 붙임 (모델이 CLI 를 씀)
   agent?: agy.Agent; // 세션 안에서 돌릴 에이전트 CLI. 기본 claude
+  admin?: boolean; // 서버가 띄우는 tmux 관리자 세션 (/mcp/admin + 관리자·스테이지 프롬프트)
+  adminBase?: string; // 이중화 관리자 공유 이름 (기본 cardinal)
 }
 
 // 처음 쓰는 폴더에서 claude 가 띄우는 "이 폴더를 신뢰하냐" 다이얼로그
@@ -276,7 +310,8 @@ async function createLocked(opts: CreateOptions): Promise<SessionMeta> {
   const t = tmuxName(name);
   await assertNameFree(name);
 
-  const role = opts.role ?? 'worker';
+  const admin = !!opts.admin;
+  const role: Role = admin ? 'master' : (opts.role ?? 'worker');
   // 작업 폴더: --cwd > 만든 세션(마스터)의 작업 폴더 > 고정 워크스페이스
   const parent = callerSession();
   const cwd = resolveCwd(opts.cwd ?? parent?.cwd);
@@ -289,7 +324,7 @@ async function createLocked(opts: CreateOptions): Promise<SessionMeta> {
   // agy 는 대화 ID 를 미리 정할 수 없음 (--session-id 같은 게 없음). 첫 입력 때 SessionStart 훅이 알려줌
   const claudeSessionId = agent === 'agy' ? '' : randomUUID();
   const claudeArgs = opts.claudeArgs ?? [];
-  const mcp = opts.noMcp ? undefined : await mcpAttach(instanceId, role);
+  const mcp = opts.noMcp ? undefined : await mcpAttach(instanceId, role, admin);
 
   const meta: SessionMeta = {
     name,
@@ -303,6 +338,7 @@ async function createLocked(opts: CreateOptions): Promise<SessionMeta> {
     createdAt: new Date().toISOString(),
     ...(parentRef ? { parent: parentRef } : {}),
     mcp: !!mcp,
+    ...(admin ? { admin: true, ...(opts.adminBase ? { adminBase: opts.adminBase } : {}) } : {}),
   };
   // 이전에 같은 이름으로 죽은 세션 기록(이름 폴더 + 그 훅 폴더)이 남아 있으면 치우고 시작
   removeSession(name);
@@ -334,10 +370,13 @@ async function launch(
 ): Promise<void> {
   const { name, role, instanceId } = meta;
   const agent = agy.agentOf(meta);
+  const adminBase = meta.adminBase || name.replace(/-(?:claude|agy)$/, '') || 'cardinal';
+  const serverUrl = mcp?.baseUrl ?? process.env.CARDINAL_SERVER_URL ?? 'http://127.0.0.1:7878';
   const systemPrompt = promptFor(
-    mcp
+    (mcp
       ? MCP_COMMON_PROMPT(name, role) + (role === 'master' ? MCP_MASTER_PROMPT : MCP_WORKER_PROMPT)
-      : COMMON_PROMPT(name, role) + (role === 'master' ? MASTER_PROMPT : ''),
+      : COMMON_PROMPT(name, role) + (role === 'master' ? MASTER_PROMPT : '')) +
+      (meta.admin ? MCP_ADMIN_PROMPT(adminBase, name, agent, serverUrl) : ''),
     agent,
   );
   let argv: string[];
@@ -436,7 +475,7 @@ async function reviveLocked(name: string): Promise<ReviveResult> {
       ? !!claudeSessionId && fs.existsSync(agy.transcriptPath(claudeSessionId))
       : fs.existsSync(transcriptPath(meta.cwd, claudeSessionId));
   // 카디널 MCP 는 지금 서버 기준으로 다시 (서버 주소가 바뀌었을 수도, 서버 없이 살리면 CLI 방식)
-  const mcp = await mcpAttach(meta.instanceId, meta.role);
+  const mcp = await mcpAttach(meta.instanceId, meta.role, !!meta.admin);
   const now = new Date().toISOString();
   fs.mkdirSync(hdir, { recursive: true });
   writeState(hdir, { state: 'starting', at: now, event: 'Revive', claudeSessionId });

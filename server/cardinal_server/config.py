@@ -25,7 +25,8 @@ class Settings:
     workspace: Path  # 작업 폴더를 안 주면 쓰는 고정 워크스페이스 (CLI 와 같은 곳)
     drive: Path  # 웹드라이브 (사람·세션이 같이 쓰는 파일 공간, drive.py)
     drive_max_upload: int  # 웹에서 올리는 파일 하나 한도 (바이트)
-    admin: str | None  # 관리자 세션 이름 (CARDINAL_ADMIN, 기본 cardinal). SDK 모드에서 서버가 띄우는 마스터. None = 끔
+    admin: str | None  # 관리자 세션 기본 이름 (CARDINAL_ADMIN, 기본 cardinal). None = 끔
+    admin_backend: str  # 관리자 세션 백엔드 (CARDINAL_ADMIN_BACKEND, 기본 tmux = claude+agy 이중화, sdk = 기존 단일 SDK)
     ide_host: str | None  # 웹 UI 의 'VS Code 로 열기'가 SSH 원격으로 열 때 대상 (CARDINAL_IDE_HOST, 예 user@my-mac). None = 이 기기에서 열기
     stage_assets: Path  # 스테이지 페이지(/stage) 캐릭터·배경 파일 (CARDINAL_STAGE_ASSETS). 저장소엔 안 넣음
     # 스테이지 음성 (ZONOS3-Mini, docs/stage.md "목소리")
@@ -58,6 +59,11 @@ def _admin_name(v: str) -> str | None:
 IDE_HOST_RE = re.compile(r"^[A-Za-z0-9._@:\[\]-]{1,128}$")
 
 
+def _admin_backend(v: str) -> str:
+    v = v.strip().lower()
+    return "sdk" if v == "sdk" else "tmux"
+
+
 def _ide_host(v: str) -> str | None:
     # URL 에 그대로 들어가니 호스트/별칭에 쓰는 글자만 (그 밖이면 안 쓰는 걸로)
     v = v.strip()
@@ -82,6 +88,7 @@ def load() -> Settings:
         drive=Path(os.environ.get("CARDINAL_DRIVE", home / "drive")).expanduser(),
         drive_max_upload=int(os.environ.get("CARDINAL_DRIVE_MAX_MB", "1024")) * 1024 * 1024,
         admin=_admin_name(os.environ.get("CARDINAL_ADMIN", "cardinal")),
+        admin_backend=_admin_backend(os.environ.get("CARDINAL_ADMIN_BACKEND", "tmux")),
         ide_host=_ide_host(os.environ.get("CARDINAL_IDE_HOST", "")),
         stage_assets=Path(os.environ.get("CARDINAL_STAGE_ASSETS", home / "stage-assets")).expanduser(),
         stage_tts_url=os.environ.get("CARDINAL_STAGE_TTS_URL", "http://127.0.0.1:1919").strip().rstrip("/"),

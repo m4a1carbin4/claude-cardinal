@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   sdk_options       TEXT,                      -- sdk 세션 설정 (JSON). restart 할 때 그대로 다시 씀
   mcp               INTEGER NOT NULL DEFAULT 0, -- 카디널 MCP 에 붙어 있음 (sdk 는 항상, tmux 는 서버가 떠 있을 때 만든 것)
   agent             TEXT NOT NULL DEFAULT 'claude', -- tmux 세션 안 에이전트 CLI: claude (Claude Code) | agy (Antigravity CLI). sdk 는 claude
+  admin             INTEGER NOT NULL DEFAULT 0, -- 관리자 세션 (tmux 이중화 관리자 또는 SDK 관리자)
   updated_at        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_name ON sessions(name, created_at);
@@ -179,7 +180,7 @@ def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
     for k in ("claude_args", "attachments", "files", "external_ids", "data", "sdk_options", "texts", "tools", "result", "to_names"):
         if k in d and isinstance(d[k], str):
             d[k] = json.loads(d[k])
-    for k in ("alive", "auto_reply", "allow_bots", "allow_send", "enabled", "complete", "interrupted", "mcp", "broadcast"):
+    for k in ("alive", "auto_reply", "allow_bots", "allow_send", "enabled", "complete", "interrupted", "mcp", "broadcast", "admin"):
         if k in d and d[k] is not None:
             d[k] = bool(d[k])
     return d
@@ -211,6 +212,8 @@ class DB:
             self.conn.execute("UPDATE sessions SET mcp=1 WHERE backend='sdk'")
         if "agent" not in cols:
             self.conn.execute("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'")
+        if "admin" not in cols:
+            self.conn.execute("ALTER TABLE sessions ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
         if "allow_bots" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
             self.conn.execute("ALTER TABLE routes ADD COLUMN allow_bots INTEGER NOT NULL DEFAULT 0")
         if "history" not in {r[1] for r in self.conn.execute("PRAGMA table_info(routes)")}:
@@ -245,14 +248,14 @@ class DB:
             """
             INSERT INTO sessions (id, name, role, tmux, cwd, claude_args, created_at, alive,
                                   state, state_at, last_event, detail, tool, transcript_path,
-                                  claude_session_id, parent_id, parent_name, mcp, agent, updated_at)
+                                  claude_session_id, parent_id, parent_name, mcp, agent, admin, updated_at)
             VALUES (:id, :name, :role, :tmux, :cwd, :args, :created, :alive,
                     :state, :state_at, :event, :detail, :tool, :transcript, :claude_sid, :parent_id, :parent_name,
-                    :mcp, :agent, :now)
+                    :mcp, :agent, :admin, :now)
             ON CONFLICT(id) DO UPDATE SET
               alive=:alive, state=:state, state_at=:state_at, last_event=:event, detail=:detail,
               tool=:tool, transcript_path=COALESCE(:transcript, transcript_path),
-              claude_session_id=:claude_sid, agent=:agent, deleted_at=NULL, updated_at=:now
+              claude_session_id=:claude_sid, agent=:agent, admin=:admin, deleted_at=NULL, updated_at=:now
             """,
             {
                 "id": meta.get("instanceId") or meta["claudeSessionId"],
@@ -274,6 +277,7 @@ class DB:
                 "parent_name": (meta.get("parent") or {}).get("name"),
                 "mcp": int(bool(meta.get("mcp"))),
                 "agent": meta.get("agent") or "claude",
+                "admin": int(bool(meta.get("admin"))),
                 "now": now(),
             },
         )
@@ -292,15 +296,16 @@ class DB:
     # sdk 세션은 파일이 없어서 서버가 직접 씀 (ingest 는 tmux 세션만 다룸)
 
     def insert_sdk_session(self, row: dict) -> None:
+        opts = row.get("sdk_options") or {}
         self.exec(
             """
             INSERT INTO sessions (id, name, role, tmux, cwd, claude_args, created_at, alive, state, state_at,
                                   last_event, detail, claude_session_id, parent_id, parent_name, backend,
-                                  sdk_options, mcp, updated_at)
+                                  sdk_options, mcp, admin, updated_at)
             VALUES (:id, :name, :role, '', :cwd, '[]', :created_at, 0, 'starting', :created_at,
-                    'Create', NULL, :claude_session_id, :parent_id, :parent_name, 'sdk', :sdk_options, 1, :created_at)
+                    'Create', NULL, :claude_session_id, :parent_id, :parent_name, 'sdk', :sdk_options, 1, :admin, :created_at)
             """,
-            {**row, "sdk_options": json.dumps(row.get("sdk_options") or {})},
+            {**row, "sdk_options": json.dumps(opts), "admin": int(bool(opts.get("admin")))},
         )
 
     SDK_FIELDS = ("alive", "state", "state_at", "last_event", "detail", "tool", "transcript_path",

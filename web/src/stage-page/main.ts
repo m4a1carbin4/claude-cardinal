@@ -33,6 +33,13 @@ const readAll = $<HTMLInputElement>('read-all');
 const soundBox = $<HTMLInputElement>('sound');
 const chatLink = $<HTMLAnchorElement>('chat-link');
 const echo = $<HTMLDivElement>('echo');
+const adminBar = $<HTMLDivElement>('admin-bar');
+const adminReviveBtn = $<HTMLButtonElement>('admin-revive');
+const adminResetBtn = $<HTMLButtonElement>('admin-reset');
+const agentBtns = {
+  claude: adminBar.querySelector<HTMLButtonElement>('button[data-agent="claude"]')!,
+  agy: adminBar.querySelector<HTMLButtonElement>('button[data-agent="agy"]')!,
+};
 
 // spine 로더는 헤더를 못 붙여서 리소스 요청엔 쿠키로 토큰을 실어 보냄
 const token = currentToken();
@@ -67,7 +74,7 @@ soundBox.addEventListener('change', () => {
   }
 });
 
-function note(who: 'me' | 'admin' | 'sys', text: string) {
+function note(who: 'me' | 'admin' | 'sys' | 'failover', text: string) {
   const row = document.createElement('div');
   row.className = `log-row ${who}`;
   row.textContent = text;
@@ -133,11 +140,64 @@ const activity = createActivity({
 // 개발자 도구에서 만져 보기용: stage.agent.play({ text, emotion }), renderer.setExpression('05'), tts.state, activity.update({ alive: true, state: 'busy', tool: 'Bash' })
 Object.assign(window, { stage, renderer, tts, activity });
 
-// ---- 관리자 세션 연결 ----
+// ---- 관리자 세션 연결 (/ws/stage: tmux 이중화 claude+agy 또는 레거시 SDK) ----
+
+type AdminAgent = 'claude' | 'agy';
+
+interface AgentInfo {
+  name: string;
+  agent: AdminAgent;
+  alive: boolean;
+  state: string;
+  tool?: string | null;
+  detail?: string | null;
+  exhausted?: { at: string; reason: string } | null;
+}
 
 let ws: WebSocket | null = null;
+let mode: 'tmux' | 'sdk' = 'tmux';
+let activeAgent: AdminAgent = 'claude';
+let agentsInfo: Record<AdminAgent, AgentInfo> | null = null;
+let historyLoaded = false;
 let ourTurn = false; // 지금 도는 턴이 스테이지에서 보낸 것인지
 let emotion: number | null = null; // 이번 턴 표정 (문단마다 [emo:NN] 으로 바뀜)
+
+function dotClass(info: AgentInfo | undefined): string {
+  if (!info || !info.alive) return 'dot off';
+  if (info.state === 'busy') return 'dot busy';
+  if (info.state === 'waiting') return 'dot warn';
+  return 'dot ok';
+}
+
+function renderAdminBar() {
+  if (mode !== 'tmux' || !agentsInfo) {
+    adminBar.hidden = true;
+    return;
+  }
+  adminBar.hidden = false;
+  for (const a of ['claude', 'agy'] as const) {
+    const btn = agentBtns[a];
+    const info = agentsInfo[a];
+    btn.classList.toggle('on', activeAgent === a);
+    btn.classList.toggle('exhausted', !!info?.exhausted);
+    const dot = btn.querySelector('.dot');
+    if (dot) dot.className = dotClass(info);
+    const label = a === 'claude' ? 'Claude' : 'agy';
+    const suffix = info?.exhausted ? ' (소진)' : info && !info.alive ? ' (꺼짐)' : '';
+    btn.title = info?.exhausted
+      ? `${info.name}: 사용량 소진 (${info.exhausted.reason})`
+      : `${info?.name ?? label} (${info?.alive ? info.state : '꺼짐'})`;
+    const lbl = btn.querySelector('.lbl');
+    if (lbl) lbl.textContent = `${label}${suffix}`;
+  }
+  const cur = agentsInfo[activeAgent];
+  adminReviveBtn.hidden = !!cur?.alive;
+  adminResetBtn.hidden = !agentsInfo.claude?.exhausted;
+  if (cur?.name) {
+    chatLink.href = `/#s=${encodeURIComponent(cur.name)}`;
+    chatLink.textContent = `${cur.name} 터미널`;
+  }
+}
 
 function speak(text: string) {
   const lines = toLines(text, emotion);
@@ -145,20 +205,50 @@ function speak(text: string) {
   for (const l of lines) void say(l.text, l.emotion);
 }
 
+function applyAdminState(m: any) {
+  if (m.mode === 'tmux' || m.mode === 'sdk') mode = m.mode;
+  if (m.active === 'claude' || m.active === 'agy') activeAgent = m.active;
+  if (m.agents) agentsInfo = m.agents;
+  renderAdminBar();
+
+  const s = m.status ?? m;
+  activity.update(s);
+  const tag = mode === 'tmux' ? `[${activeAgent}] ` : '';
+  if (!s.alive) setStatus('off', `${tag}관리자 꺼져 있음`);
+  else if (s.state === 'busy') setStatus('busy', s.tool ? `${tag}작업 중 · ${s.tool}` : `${tag}생각 중…`);
+  else if (s.state === 'waiting') setStatus('warn', `${tag}확인 대기 · 터미널에서 답해 주세요`);
+  else setStatus('ok', `${tag}대기`);
+}
+
+function loadHistoryOnce(items: any[] | undefined) {
+  if (historyLoaded || !Array.isArray(items) || !items.length) return;
+  historyLoaded = true;
+  for (const e of items.slice(-12)) {
+    if (e.kind === 'handover') {
+      note('failover', `⚡ ${e.from} → ${e.to} 승계 (${e.reason || '전환'})`);
+    } else if (e.kind === 'turn') {
+      if (e.prompt) note('me', String(e.prompt));
+      const clean = String(e.reply || '').replace(/\[emo:\d{1,2}\]\s*/g, '').trim();
+      if (clean) note('admin', `[${e.agent}] ${clean}`);
+    }
+  }
+}
+
 function onMessage(m: any) {
   switch (m.type) {
     case 'hello':
-    case 'state': {
-      const s = m.type === 'hello' ? m.status : m;
-      activity.update(s);
-      if (!s.alive) setStatus('off', '관리자 꺼져 있음');
-      else if (s.state === 'busy') setStatus('busy', s.tool ? `작업 중 · ${s.tool}` : '생각 중…');
-      else if (s.state === 'waiting') setStatus('warn', '질문 대기 · 대화 탭에서 답해 주세요');
-      else setStatus('ok', '대기');
+      applyAdminState(m);
+      loadHistoryOnce(m.history);
       break;
-    }
+    case 'state':
+      applyAdminState(m);
+      break;
     case 'turn_start':
-      ourTurn = String(m.prompt ?? '').startsWith(MARK);
+      ourTurn = m.origin === 'stage' || String(m.prompt ?? '').startsWith(MARK);
+      if (m.agent === 'claude' || m.agent === 'agy') {
+        activeAgent = m.agent;
+        renderAdminBar();
+      }
       // 스테이지에서 새로 말을 걸었으면 하던 말은 끊음
       if (ourTurn) hush();
       emotion = null;
@@ -168,14 +258,44 @@ function onMessage(m: any) {
       ourTurn = false;
       setReplying(false);
       break;
+    case 'failover': {
+      const from = m.from ?? 'claude';
+      const to = m.to ?? 'agy';
+      const reason = m.reason ? ` (${m.reason})` : '';
+      note('failover', `⚡ ${from} → ${to} 작업 승계${reason}`);
+      if (to === 'claude' || to === 'agy') {
+        activeAgent = to;
+        renderAdminBar();
+      }
+      if (m.prompt) {
+        hush();
+        void say(
+          from === 'claude' && to === 'agy'
+            ? '클로드 사용량이 소진되어 agy 관리자로 이어서 처리할게요!'
+            : `${to} 관리자로 작업을 이어받을게요!`,
+          4,
+        );
+      }
+      break;
+    }
     case 'pending':
       activity.update({ alive: true, state: 'waiting' });
-      note('sys', `관리자가 묻는 중: ${m.pending?.tool ?? '질문'} → 대화 탭에서 답해 주세요`);
+      note('sys', `관리자(${m.session ?? activeAgent}) 확인 대기: ${m.detail ?? m.pending?.tool ?? '질문'} → 터미널 탭에서 확인해 주세요`);
       break;
     case 'result':
       if (!m.ok) note('sys', `실패: ${m.error ?? ''}`);
       break;
     case 'message': {
+      // tmux 모드: { type: 'message', agent, session, text }
+      if (typeof m.text === 'string') {
+        const text = m.text.trim();
+        if (!text) return;
+        const prefix = mode === 'tmux' && m.agent ? `[${m.agent}] ` : '';
+        note('admin', `${prefix}${text.replace(/\[emo:\d{1,2}\]\s*/g, '')}`);
+        if (ourTurn || readAll.checked) speak(text);
+        break;
+      }
+      // 레거시 SDK 모드: { type: 'message', message: AssistantMessage }
       const msg = m.message;
       if (msg?.type !== 'AssistantMessage' || msg.parent_tool_use_id) return;
       const text = (msg.content ?? [])
@@ -190,10 +310,10 @@ function onMessage(m: any) {
   }
 }
 
-function connect(name: string) {
+function connectStage() {
   let retry = 1000;
   const open = () => {
-    const sock = new WebSocket(wsUrl(`/ws/sdk/${encodeURIComponent(name)}`));
+    const sock = new WebSocket(wsUrl('/ws/stage'));
     ws = sock;
     sock.onopen = () => {
       retry = 1000;
@@ -210,12 +330,21 @@ function connect(name: string) {
       setReplying(false);
       activity.update({ alive: false });
       setStatus('off', e.code === 4401 ? '토큰 필요 (메인 화면에서 입력)' : '연결 끊김 · 다시 붙는 중');
-      if (e.code === 4401) return;
+      if (e.code === 4401 || e.code === 4404) return;
       setTimeout(open, retry);
       retry = Math.min(retry * 2, 15000);
     };
   };
   open();
+}
+
+function sendWs(payload: Record<string, unknown>): boolean {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    note('sys', '관리자에 안 붙어 있어요');
+    return false;
+  }
+  ws.send(JSON.stringify({ id: `st${Date.now().toString(36)}`, ...payload }));
+  return true;
 }
 
 // 보냈으면 true (입력창 비우기용)
@@ -225,11 +354,34 @@ function sendText(text: string): boolean {
     return false;
   }
   hush();
-  ws.send(JSON.stringify({ type: 'send', id: `st${Date.now().toString(36)}`, text: `${MARK} ${text}`, wait: false }));
+  const payload =
+    mode === 'tmux'
+      ? { type: 'send', text, agent: activeAgent }
+      : { type: 'send', text: `${MARK} ${text}`, wait: false };
+  sendWs(payload);
   note('me', text);
   showEcho(text);
   return true;
 }
+
+for (const a of ['claude', 'agy'] as const) {
+  agentBtns[a].addEventListener('click', () => {
+    if (mode !== 'tmux' || activeAgent === a) return;
+    activeAgent = a;
+    renderAdminBar();
+    sendWs({ type: 'select', agent: a });
+  });
+}
+
+adminReviveBtn.addEventListener('click', () => {
+  sendWs({ type: 'revive', agent: activeAgent });
+  note('sys', `${activeAgent} 관리자 세션 복구 요청…`);
+});
+
+adminResetBtn.addEventListener('click', () => {
+  sendWs({ type: 'reset_exhausted' });
+  note('sys', '클로드 사용량 소진 표시를 해제했습니다');
+});
 
 form.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -261,7 +413,9 @@ input.addEventListener('keydown', (e) => {
 });
 stopBtn.addEventListener('click', () => {
   hush();
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'interrupt', id: `st${Date.now().toString(36)}` }));
+  if (ws?.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'interrupt', id: `st${Date.now().toString(36)}`, ...(mode === 'tmux' ? { agent: activeAgent } : {}) }));
+  }
 });
 
 void stage.start().catch((e) => note('sys', `캐릭터를 못 불러옴: ${(e as Error).message} (docs/stage.md 의 리소스 준비 참고)`));
@@ -270,12 +424,12 @@ api.health().then(
   (h) => {
     const admin = h.admin;
     if (!admin) {
-      setStatus('off', '관리자 세션 없음 (SDK 모드 서버에서만)');
+      setStatus('off', '관리자 세션 없음 (CARDINAL_ADMIN 확인)');
       return;
     }
     chatLink.href = `/#s=${encodeURIComponent(admin.name)}`;
-    chatLink.textContent = `${admin.name} 대화 탭`;
-    connect(admin.name);
+    chatLink.textContent = admin.backend === 'sdk' ? `${admin.name} 대화 탭` : `${admin.name} 터미널`;
+    connectStage();
   },
   (e) => setStatus('off', e instanceof ApiError && e.status === 401 ? '토큰 필요 (메인 화면에서 입력)' : '서버에 못 붙음'),
 );
