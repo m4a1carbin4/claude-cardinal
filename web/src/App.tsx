@@ -6,7 +6,9 @@ import { CreateSession } from './components/CreateSession';
 import { DrivePanel } from './components/DrivePanel';
 import { SessionList } from './components/SessionList';
 import { SessionView } from './components/SessionView';
+import { TileArea } from './components/TileArea';
 import { DRIVE_EVENT, useInterval, useJsonSocket, useMediaQuery, usePersistedBool } from './hooks';
+import { useTiles } from './layout';
 import type { Health, Session } from './types';
 
 type View = 'sessions' | 'channel' | 'bus' | 'drive';
@@ -47,6 +49,15 @@ export default function App() {
   const [statusMob, setStatusMob] = useState(false);
   const statusOpen = mobile ? statusMob : statusDesk;
   const setStatusOpen = mobile ? setStatusMob : setStatusDesk;
+  // 타일 모드: 화면을 쪼개 세션 여러 개를 나란히 (모바일은 안 씀)
+  const [tileMode, setTileMode] = usePersistedBool('cardinal.tile', false);
+  const tiles = useTiles(readSel());
+  const tiled = tileMode && !mobile;
+  // 타일 모드를 켤 때 지금 고른 세션을 포커스 칸에 띄움
+  // biome-ignore lint: 켤 때 한 번만
+  useEffect(() => {
+    if (tiled && selected) tiles.open(selected);
+  }, [tiled]);
   const navOpen = mobile ? navMob : navDesk;
   const setNav = mobile ? setNavMob : setNavDesk;
 
@@ -97,6 +108,7 @@ export default function App() {
   const select = (name: string) => {
     setSelected(name);
     setView('sessions');
+    if (tiled) tiles.open(name);
     if (mobile) setNavMob(false); // 고르면 목록을 접어서 화면을 넓게
     try {
       localStorage.setItem(SEL_KEY, name);
@@ -139,6 +151,28 @@ export default function App() {
             드라이브
           </button>
         </nav>
+        <span className="spacer" />
+        {!mobile && view === 'sessions' && (
+          <div className="tile-tools">
+            <button className={`ghost small ${tileMode ? 'on' : ''}`} onClick={() => setTileMode((v) => !v)} title="화면을 쪼개 세션을 나란히 보기 (VS Code 처럼)">
+              ⊞ 타일
+            </button>
+            {tileMode && (
+              <>
+                <button
+                  className="ghost small"
+                  onClick={() => tiles.arrange(sessions.filter((s) => !s.deleted_at && s.alive).slice(0, 4).map((s) => s.name))}
+                  title="살아있는 세션 앞 4개를 격자로"
+                >
+                  격자 정리
+                </button>
+                <button className="ghost small" onClick={() => tiles.reset()} title="칸을 하나로">
+                  하나로
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </header>
 
       <div className={`body ${navOpen ? 'nav-open' : ''} ${statusOpen ? 'status-open' : ''}`}>
@@ -219,6 +253,8 @@ export default function App() {
             <div className="drive-view">
               <DrivePanel />
             </div>
+          ) : tiled ? (
+            <TileArea sessions={sessions} tiles={tiles} version={version} ideHost={health?.ide_host} onFocusSession={(n) => n && setSelected(n)} />
           ) : current ? (
             <SessionView key={current.id} session={current} version={version} ideHost={health?.ide_host} onGone={() => setSelected(null)} />
           ) : (

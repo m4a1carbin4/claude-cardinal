@@ -454,3 +454,34 @@ textarea.editor { min-height: 50vh; font: 13px/1.5 ui-monospace, "SF Mono", Menl
 .sv-title .fold-btn { margin-left: -6px; }
 .tabs.folded { padding: 0 6px; }
 .tab-current { padding: 6px 8px; font-weight: 600; font-size: 0.9rem; }
+
+/* 타일 배치 (VS Code 처럼 화면 쪼개기) */
+.tile-tools { display: flex; gap: 4px; align-items: center; }
+.tile-tools button.on { background: var(--surface-2); border-color: var(--accent); }
+.tiles { flex: 1; min-height: 0; min-width: 0; display: flex; }
+.tile-split { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.tile-split.h { flex-direction: row; }
+.tile-split.v { flex-direction: column; }
+.tile-cell { min-width: 0; min-height: 0; display: flex; overflow: hidden; }
+.tile-gutter { flex: none; background: var(--line); position: relative; z-index: 2; touch-action: none; }
+.tile-gutter.h { width: 5px; cursor: col-resize; }
+.tile-gutter.v { height: 5px; cursor: row-resize; }
+.tile-gutter:hover, .tile-gutter:active { background: var(--accent); }
+.pane { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); outline: 2px solid transparent; outline-offset: -2px; }
+.pane.focused { outline-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.pane-head { display: flex; align-items: center; gap: 4px; padding: 2px 6px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.pane-pick { width: auto; max-width: 60%; padding: 2px 6px; font-size: 0.85rem; font-weight: 600; background: transparent; border-color: transparent; }
+.pane-pick:hover { border-color: var(--line); }
+.pane-btn { border: none; background: transparent; padding: 0 7px; min-height: 24px; color: var(--muted); }
+.pane-btn:hover:not(:disabled) { color: var(--text); border: none; background: var(--surface-3); }
+.pane-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane-body > .session-view { flex: 1; }
+.pane .sv-head { padding: 6px 10px 4px; }
+.pane .tabs { padding: 0 6px; }
+.pane .tabs > button:not(.fold-btn) { padding: 6px 10px; }
+.drop-zone { position: absolute; z-index: 5; pointer-events: none; background: color-mix(in srgb, var(--accent) 22%, transparent); border: 2px solid var(--accent); }
+.drop-zone.center { inset: 0; }
+.drop-zone.left { top: 0; bottom: 0; left: 0; width: 50%; }
+.drop-zone.right { top: 0; bottom: 0; right: 0; width: 50%; }
+.drop-zone.top { left: 0; right: 0; top: 0; height: 50%; }
+.drop-zone.bottom { left: 0; right: 0; bottom: 0; height: 50%; }

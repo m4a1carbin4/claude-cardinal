@@ -57,6 +57,17 @@ Every session field (identity key, backend, Cardinal tools (MCP / CLI), tmux, cu
 ├ left: [+ 새 세션] / session list (state dot, role, state, working dir) ┬ right: selected session or channel ┤
 ```
 
+### Tiles (split the screen)
+
+Turn on `⊞ 타일` (Tile) in the top bar to split the session view horizontally/vertically like VS Code editor groups and watch several sessions side by side (not used on narrow screens).
+
+- Pane header: session picker (dropdown) · `⇥` add a pane to the right · `⤓` add a pane below · `✕` close the pane (the session itself stays). Up to 12 panes.
+- **Drag a session** from the left list onto a pane: dropping in the middle replaces that pane, dropping on an edge (left/right/top/bottom quarter) creates a new pane on that side. A session already open in another pane is moved, not duplicated.
+- Clicking a session in the list opens it in the **focused pane** (highlighted border). If it is already open, only focus moves there.
+- Drag the line between panes to resize. `격자 정리` (grid: first 4 alive sessions) · `하나로` (back to one pane).
+- Inside a pane the session view starts with its info and tab rows folded to give the body room (`▾/▸` unfolds; the tile fold state is remembered separately). Each pane has its own tabs (terminal, conversation, send, …).
+- The layout is saved in this browser only (`localStorage` `cardinal.tiles`). Code: `web/src/layout.ts` (tree/split/size model), `web/src/components/TileArea.tsx`.
+
 ### Collapsible menus (more screen on mobile)
 
 - The left session list folds with a small arrow tab (`‹` `›`) on the edge instead of a divider line. On desktop it opens beside the content (remembered); on mobile it is a drawer over the content that starts closed each time and closes when you pick a session.
@@ -172,6 +183,7 @@ If the server runs with `CARDINAL_TOKEN`, open the page once with `?token=…` (
 | `web/src/components/DrivePanel.tsx`, `AttachBar.tsx` | webdrive explorer·editor, request attachments |
 | `web/src/components/BusPanel.tsx` | session channel (session-to-session messages, delivery status, session/thread filters, live) |
 | `web/src/components/ChannelPanel.tsx` | channel events, direct replies, local injection, local reply downloads |
+| `web/src/layout.ts`, `web/src/components/TileArea.tsx` | tile layout |
 | `web/src/styles.css` | light/dark, narrow screens |
 
 ## Verified

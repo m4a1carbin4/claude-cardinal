@@ -1,9 +1,8 @@
 import { type DragEvent, type FormEvent, useState } from 'react';
 import { basename, stateLabel } from '../format';
 import { type Group, useGroups } from '../groups';
+import { SESSION_DRAG as DRAG_TYPE } from '../layout';
 import type { Session } from '../types';
-
-const DRAG_TYPE = 'application/x-cardinal-session';
 
 export function SessionList({
   sessions,

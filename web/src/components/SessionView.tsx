@@ -37,11 +37,13 @@ export function SessionView({
   session,
   version,
   ideHost,
+  tile,
   onGone,
 }: {
   session: Session;
   version: number;
   ideHost?: string | null;
+  tile?: boolean; // 타일 칸 안: 정보·탭 줄을 접은 채로 시작해 본문을 넓게
   onGone: () => void;
 }) {
   const sdk = session.backend === 'sdk';
@@ -54,8 +56,8 @@ export function SessionView({
   const [pendingCount, setPendingCount] = useState(0);
   // 세부 메뉴(작업 폴더·정보·버튼 / 탭 줄) 접기. 모바일은 기본 접힘 → 대화·터미널이 화면을 최대한 차지
   const mobile = useMediaQuery('(max-width: 760px)');
-  const [headOpen, setHeadOpen] = usePersistedBool('cardinal.sv.head', () => !mobile);
-  const [tabsOpen, setTabsOpen] = usePersistedBool('cardinal.sv.tabs', () => !mobile);
+  const [headOpen, setHeadOpen] = usePersistedBool(tile ? 'cardinal.sv.head.tile' : 'cardinal.sv.head', () => !mobile && !tile);
+  const [tabsOpen, setTabsOpen] = usePersistedBool(tile ? 'cardinal.sv.tabs.tile' : 'cardinal.sv.tabs', () => !mobile && !tile);
   const st = stateLabel(session);
   const alive = session.alive && session.state !== 'ended';
 
