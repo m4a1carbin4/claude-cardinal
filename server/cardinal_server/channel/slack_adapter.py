@@ -223,6 +223,10 @@ class SlackAdapter:
                 "text": plain_text(message_text(m))}
         if mine:
             item["from_me"] = True
+        if m.get("thread_ts") and m["thread_ts"] != ts:
+            item["thread_ts"] = m["thread_ts"]  # 스레드 안 답글이면 부모 ts
+        elif m.get("reply_count"):
+            item["replies"] = m["reply_count"]  # 이 메시지가 스레드 부모 (id 를 thread_ts 로 쓰면 이 스레드에 답함)
         # 첨부는 InboundAttachment 로 넘김. 내려받아 저장하는 건 부르는 쪽(router)이 함
         files = [self._attachment(f) for f in m.get("files") or [] if f.get("mode") != "tombstone"]
         if files:
@@ -272,16 +276,17 @@ class SlackAdapter:
             if not cursor:
                 raise RuntimeError(f"슬랙 채널을 못 찾음: {channel} (봇이 볼 수 있는 채널만. 라우트에 채널 ID 로 적어도 됨)")
 
-    async def send_message(self, channel: str, text: str, files: list[OutboundFile]) -> list[str]:
-        """새 메시지 (스레드·답장 아님). channel: 채널 ID 또는 이름. 봇이 그 채널에 초대돼 있어야 함"""
+    async def send_message(self, channel: str, text: str, files: list[OutboundFile], thread_ts: str | None = None) -> list[str]:
+        """새 메시지. thread_ts 를 주면 그 메시지의 스레드에 답글로, 없으면 채널 본문에.
+        channel: 채널 ID 또는 이름. 봇이 그 채널에 초대돼 있어야 함"""
         cid = await self._channel_id(channel)
         ids: list[str] = []
         for chunk in split_text(text, MAX_LEN):
-            r = await self.web.chat_postMessage(channel=cid, text=chunk)
+            r = await self.web.chat_postMessage(channel=cid, text=chunk, thread_ts=thread_ts)
             ids.append(r["ts"])
         if files:
             r = await self.web.files_upload_v2(
-                channel=cid, file_uploads=[{"file": f.data, "filename": f.filename, "title": f.filename} for f in files])
+                channel=cid, thread_ts=thread_ts, file_uploads=[{"file": f.data, "filename": f.filename, "title": f.filename} for f in files])
             ids += [f["id"] for f in r.get("files") or []]
         return ids
 

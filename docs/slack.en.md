@@ -125,7 +125,7 @@ When the route's `history` is on and `history_source` is `slack` (default), `eve
 
 ## Posting to a channel directly
 
-If a session has a Slack route with `allow_send` on (and an explicit channel), it can post a new message to that channel with `router_send`, with no event. Uses `chat.postMessage` (a channel name is resolved to an ID with `conversations.list`) and `files_upload_v2` for files. Records are at `/api/channel/posts`. Details: [Cardinal MCP](mcp.en.md#posting-to-a-channel-directly-router_send).
+If a session has a Slack route with `allow_send` on (and an explicit channel), it can post a new message to that channel with `router_send`, with no event. Uses `chat.postMessage` (a channel name is resolved to an ID with `conversations.list`) and `files_upload_v2` for files. With `thread_ts` both calls reply in that thread (use a history item's `id`/`thread_ts` to answer a specific message's thread). Records are at `/api/channel/posts`. Details: [Cardinal MCP](mcp.en.md#posting-to-a-channel-directly-router_send).
 
 ## Several servers
 

@@ -209,6 +209,7 @@ class CardinalMcp:
             srv.add_tool(self.router_send, name="router_send", description=(
                 "이벤트 답장이 아니라 채널에 **새 메시지**를 보냄 (알림·공지·보고). router_send_targets 에 나온 채널로만 보낼 수 있음. "
                 "channel: 그 목록의 채널 이름 또는 ID, platform: 같은 이름이 여러 플랫폼에 있을 때만. "
+                "thread_ts: 슬랙 전용 — 그 메시지의 스레드에 답글로 보냄 (event_history 항목의 id, 스레드 안 답글이면 그 항목의 thread_ts 를 넣어 같은 스레드에 이어서). 없으면 채널 본문. "
                 "files: 첨부 로컬 경로 (reply 와 같은 한도). 이벤트에 답하는 건 reply 를 쓸 것"))
             srv.add_tool(self.channel_post, name="channel_post", description=(
                 "세션끼리 쓰는 기본 채널에 메시지 보내기 (안 막힘: 보내고 바로 돌아옴, 상대가 끝나길 기다리지 않음). "
@@ -314,7 +315,7 @@ class CardinalMcp:
         return _json(self.router.send_targets(me["id"]))
 
     async def router_send(self, channel: str, text: str = "", files: list[str] | None = None, platform: str | None = None,
-                          ctx: Context = None) -> str:
+                          thread_ts: str | None = None, ctx: Context = None) -> str:
         me = self._caller(ctx)
         files = files or []
         if len(files) > MAX_REPLY_FILES:
@@ -329,10 +330,11 @@ class CardinalMcp:
             except OSError as e:
                 raise ToolError(f"파일을 못 읽음: {p} ({e})")
         try:
-            saved = await self.router.send(me, channel, text, out, platform)
+            saved = await self.router.send(me, channel, text, out, platform, thread_ts)
         except (PermissionError, ValueError, RuntimeError) as e:
             raise ToolError(f"채널 발송 실패: {e}")
-        return f"{saved['platform']} {saved['channel']} 로 보냄 (post {saved['id']})"
+        where = f" (스레드 {saved['thread_ts']})" if saved.get("thread_ts") else ""
+        return f"{saved['platform']} {saved['channel']}{where} 로 보냄 (post {saved['id']})"
 
     async def event_history(self, event_id: str, n: int | None = None, scope: str = "auto", ctx: Context = None) -> str:
         me = self._caller(ctx)

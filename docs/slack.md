@@ -125,7 +125,7 @@ settings:
 
 ## 채널로 직접 보내기
 
-라우트 `allow_send` 가 켜진 (채널이 명시된) 슬랙 라우트가 있으면 그 세션이 `router_send` 로 이벤트 없이 그 채널에 새 메시지를 보냄. `chat.postMessage` (채널 이름이면 `conversations.list` 로 ID 를 찾음), 파일은 `files_upload_v2`. 기록은 `/api/channel/posts`. 자세한 건 [카디널 MCP](mcp.md#채널로-직접-보내기-router_send).
+라우트 `allow_send` 가 켜진 (채널이 명시된) 슬랙 라우트가 있으면 그 세션이 `router_send` 로 이벤트 없이 그 채널에 새 메시지를 보냄. `chat.postMessage` (채널 이름이면 `conversations.list` 로 ID 를 찾음), 파일은 `files_upload_v2`. `thread_ts` 를 주면 두 호출 모두 그 스레드에 답글로 (이전 대화 항목 `id`/`thread_ts` 로 특정 메시지 스레드에 답하기). 기록은 `/api/channel/posts`. 자세한 건 [카디널 MCP](mcp.md#채널로-직접-보내기-router_send).
 
 ## 서버가 여럿일 때
 

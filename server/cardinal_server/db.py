@@ -150,7 +150,8 @@ CREATE TABLE IF NOT EXISTS channel_posts (     -- 세션 → 채널 직접 발�
   status        TEXT NOT NULL,                  -- sent | failed
   error         TEXT,
   external_ids  TEXT NOT NULL DEFAULT '[]',
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  thread_ts     TEXT                            -- 스레드 답글로 보냈으면 그 스레드 (슬랙)
 );
 CREATE INDEX IF NOT EXISTS channel_posts_at ON channel_posts(session_id, created_at);
 
@@ -225,6 +226,8 @@ class DB:
         for col in ("source_ts", "thread_ts"):
             if col not in {r[1] for r in self.conn.execute("PRAGMA table_info(channel_events)")}:
                 self.conn.execute(f"ALTER TABLE channel_events ADD COLUMN {col} TEXT")
+        if "thread_ts" not in {r[1] for r in self.conn.execute("PRAGMA table_info(channel_posts)")}:
+            self.conn.execute("ALTER TABLE channel_posts ADD COLUMN thread_ts TEXT")
 
     def q(self, sql: str, params: tuple | dict = ()) -> list[dict[str, Any]]:
         with self.lock:
@@ -495,9 +498,9 @@ class DB:
     def add_channel_post(self, p: dict) -> dict:
         pid = self.exec(
             "INSERT INTO channel_posts (session_id, session_name, route_id, platform, channel, text, files, status, error,"
-            " external_ids, created_at) VALUES (:session_id, :session_name, :route_id, :platform, :channel, :text, :files,"
-            " :status, :error, :external_ids, :created_at)",
-            {**p, "files": json.dumps(p.get("files", [])), "external_ids": json.dumps(p.get("external_ids", [])), "created_at": now()},
+            " external_ids, created_at, thread_ts) VALUES (:session_id, :session_name, :route_id, :platform, :channel, :text, :files,"
+            " :status, :error, :external_ids, :created_at, :thread_ts)",
+            {"thread_ts": None, **p, "files": json.dumps(p.get("files", [])), "external_ids": json.dumps(p.get("external_ids", [])), "created_at": now()},
         )
         return self.one("SELECT * FROM channel_posts WHERE id=?", (pid,))  # type: ignore[return-value]
 
