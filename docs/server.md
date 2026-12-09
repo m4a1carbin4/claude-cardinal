@@ -297,6 +297,8 @@ InboundMessage
 
    마지막 줄은 세션에 맞춰 나감. 위는 서버 없이 띄운(CLI 방식) tmux 세션. 카디널 MCP에 붙은 세션(지금 기본, SDK는 항상)이면 `답장: mcp__cardinal__reply 도구 (event_id=evt_…, text, files)`.
 
+   슬랙 이벤트면 트리거 줄 아래에 `슬랙 ts: <메시지 ts>` 가 붙고, 스레드 안 메시지면 ` · 스레드 ts: <스레드 ts>` 도 붙음. 멘션·prefix 등 라우트 조건에 맞아 이벤트를 일으킨 그 메시지의 ts 라서, 에이전트가 그 메시지를 가리키는 데(스레드 이어가기, 이전 대화 기준점) 씀. 같은 값이 `GET /api/events`·`/ws/channel` 이벤트의 `source_ts`/`thread_ts` 와 `event_history` 항목의 `ts`/`thread_ts`(카디널 기록 쪽)에도 있음. 디스코드·local 은 안 붙음.
+
    외부에서 온 값(본문, 작성자, 채널/서버 이름, 첨부 경로)은 탭·줄바꿈 빼고 **제어 문자를 지움** (`clean`). tmux는 붙여넣기 내용을 안 걸러서 `ESC[201~` 같은 게 그대로 감. 실제 claude에선 Claude Code가 걸러줘서 탈출은 재현 안 됐지만 방어용.
 
    첫 줄의 `[cardinal:event <ID>]`가 약속된 표시. 세션 시스템 프롬프트에 "이걸로 시작하면 외부 이벤트고, 답은 `mcp__cardinal__reply`(CLI 방식이면 `cardinal reply`)로만 전달된다"가 들어 있음.

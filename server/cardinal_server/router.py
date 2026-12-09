@@ -82,6 +82,12 @@ def format_delivery(ev: dict, route: dict, body: str, cli_path: Path) -> str:
     ]
     if route.get("trigger") or route["match"] == "mention":
         lines.append(f"트리거: {route.get('trigger') or '@멘션'} ({route['match']})")
+    if ev["platform"] == "slack" and ev.get("source_ts"):
+        # 이 이벤트를 일으킨 (멘션·prefix 등 트리거에 맞은) 슬랙 메시지의 ts. 스레드 안이면 그 스레드 ts 도
+        ts = f"슬랙 ts: {clean(ev['source_ts'])}"
+        if ev.get("thread_ts") and ev["thread_ts"] != ev["source_ts"]:
+            ts += f" · 스레드 ts: {clean(ev['thread_ts'])}"
+        lines.append(ts)
     lines += ["----", body or "(본문 없음)", "----"]
     atts = ev.get("attachments") or []
     if atts:
@@ -116,6 +122,10 @@ def _clip_item(i: dict) -> dict:
 
 def _history_item(e: dict) -> dict:
     item = {"id": e["id"], "at": e["received_at"], "author": clean(e.get("author")), "text": _clip(e.get("content"))}
+    if e.get("source_ts"):
+        item["ts"] = e["source_ts"]
+        if e.get("thread_ts"):
+            item["thread_ts"] = e["thread_ts"]
     atts = e.get("attachments") or []
     if atts:
         item["attachments"] = [
@@ -251,10 +261,14 @@ class Router:
     def send_targets(self, session_id: str) -> list[dict]:
         return [{"route_id": r["id"], "platform": r["platform"], "channel": r["channel"]} for r in self.db.send_routes(session_id)]
 
-    async def send(self, me: dict, channel: str, text: str, files: list[OutboundFile], platform: str | None = None) -> dict:
+    async def send(self, me: dict, channel: str, text: str, files: list[OutboundFile], platform: str | None = None,
+                   thread_ts: str | None = None) -> dict:
         """이 세션의 라우트 중 allow_send 가 켜져 있고 채널이 명시된 것에만 새 메시지를 보냄.
         channel/platform 이 그 라우트와 일치해야 함 (플랫폼이 하나뿐이면 생략 가능). 못 보내면 PermissionError/LookupError"""
         text = (text or "").strip()
+        thread_ts = (thread_ts or "").strip() or None
+        if thread_ts and not re.fullmatch(r"\d{9,}\.\d{3,}", thread_ts):
+            raise ValueError("thread_ts 는 슬랙 메시지 ts (예: 1796778769.155939) 여야 함")
         if not text and not files:
             raise ValueError("보낼 텍스트나 파일이 필요")
         if len(text) > MAX_SEND_TEXT:
@@ -273,7 +287,7 @@ class Router:
             raise PermissionError(f"너무 많이 보냄 (1분에 {SEND_RATE_MAX}번까지)")
         adapter = self.adapters.get(route["platform"])
         rec = {"session_id": me["id"], "session_name": me["name"], "route_id": route["id"], "platform": route["platform"],
-               "channel": route["channel"], "text": text,
+               "channel": route["channel"], "text": text, "thread_ts": thread_ts,
                "files": [{"filename": f.filename, "size": len(f.data), "content_type": f.content_type} for f in files],
                "external_ids": [], "error": None}
         try:
@@ -281,7 +295,10 @@ class Router:
                 raise RuntimeError(f"{route['platform']} 채널이 연결 안 돼 있거나 직접 보내기를 지원하지 않음")
             # 받아 둔 이벤트에서 채널 ID 를 알면 그걸로 (이름 조회 API 를 안 거침)
             target = self.db.channel_id_for(route["platform"], want) or route["channel"].strip()
-            rec["external_ids"] = await adapter.send_message(target, text, files)
+            if thread_ts and route["platform"] != "slack":
+                raise ValueError(f"thread_ts 는 슬랙에서만 씀 ({route['platform']})")
+            rec["external_ids"] = await (adapter.send_message(target, text, files, thread_ts=thread_ts) if thread_ts
+                                         else adapter.send_message(target, text, files))
             rec["status"] = "sent"
         except Exception as e:
             rec["status"], rec["error"] = "failed", str(e)
