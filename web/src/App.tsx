@@ -232,8 +232,19 @@ export default function App() {
               </span>
             )}
             {health?.admin && (
-              <a className="chip" href="/stage" target="_blank" rel="noopener" title={`관리자 세션(${health.admin.name})과 캐릭터로 대화`}>
-                <span className={`dot ${health.admin.alive ? 'ok' : 'muted'}`} /> 스테이지
+              <a
+                className="chip"
+                href="/stage"
+                target="_blank"
+                rel="noopener"
+                title={
+                  health.admin.backend === 'tmux'
+                    ? `이중 tmux 관리자(${health.admin.name}, 활성: ${health.admin.active ?? 'claude'})와 캐릭터로 대화`
+                    : `관리자 세션(${health.admin.name})과 캐릭터로 대화`
+                }
+              >
+                <span className={`dot ${(health.admin.any_alive ?? health.admin.alive) ? 'ok' : 'muted'}`} /> 스테이지
+                {health.admin.backend === 'tmux' && health.admin.active ? ` · ${health.admin.active}` : ''}
               </a>
             )}
             {health && <ChannelChip label="디스코드" status={health.channels.discord} />}

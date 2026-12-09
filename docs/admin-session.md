@@ -2,11 +2,23 @@
 
 [English](admin-session.en.md) · 관련: [SDK 모드](sdk-mode.md), [카디널 MCP](mcp.md), [서버](server.md)
 
-카디널 설치 전체를 맡는 **마스터 세션 하나**. SDK 모드 서버(`cardinal-server --sdk`)가 켜질 때마다 서버가 직접 띄우고, 매번 **같은 세션 ID, 같은 claude 대화**를 이어감. 사람은 이 세션에 말 걸어서 세션·라우트·채널을 관리시키면 됨.
+카디널 설치 전체를 맡는 **관리자 세션**. 기본 백엔드(`CARDINAL_ADMIN_BACKEND=tmux`)는 SDK 모드가 아닌 **일반 tmux 이중화 관리자(`claude` + `agy` 양 세션)** 로 뜨며, `CARDINAL_ADMIN_BACKEND=sdk`(+ `--sdk`)로 두면 기존 단일 SDK 관리자 모드로 동작한다.
 
-## 어떻게 뜨나
+## 이중화 tmux 관리자 (기본, `CARDINAL_ADMIN_BACKEND=tmux`)
 
-- 이름은 `cardinal` (`CARDINAL_ADMIN`으로 바꿈, `CARDINAL_ADMIN=0`이면 끔). SDK 모드일 때만
+- 서버가 시작되면(SDK 모드 여부와 무관) 같은 작업 폴더(카디널 저장소)에 두 tmux 마스터 세션을 띄움:
+  - `<CARDINAL_ADMIN>-claude` (기본 `cardinal-claude`, Claude Code)
+  - `<CARDINAL_ADMIN>-agy` (기본 `cardinal-agy`, Antigravity CLI)
+- 이미 존재하면 `cardinal revive`로 기존 대화를 이어서 되살리고, 없으면 `--admin --admin-base <base> --trust`로 생성함
+- **공유 작업 공간·기록**: 두 세션 모두 작업 폴더는 카디널 저장소, 공유 드라이브 폴더는 `/sessions/<base>` (기본 `/sessions/cardinal`, `NOTES.md`와 자동 기록 `stage-history.md`·`stage-history.jsonl` 공유). `--add-dir`로 드라이브와 `~/.cardinal` 접근 허용
+- **권한·보호**: 둘 다 `/mcp/admin` 권한을 가지며, 예약 이름(`<base>`, `<base>-claude`, `<base>-agy`)은 다른 세션에 쓸 수 없고 `purge`·다른 세션의 `session_kill`이 차단됨
+- **교차 선택 및 승계**:
+  - 최초 기본값은 `claude`, 요청 시 에이전트 명시 선택 또는 이전 마지막 사용 세션(`~/.cardinal/admin_state.json`) 유지
+  - `claude` 턴에서 사용량/한도 소진(응답 또는 tmux 화면 배너)이 감지되면 `agy`로 자동 전환하고 직전 공유 대화·진행 맥락과 `/sessions/<base>/NOTES.md`·`stage-history.md` 경로를 `[인수인계]` 헤더로 전달해 작업을 이어감
+
+## 단일 SDK 관리자 (`CARDINAL_ADMIN_BACKEND=sdk`)
+
+- `--sdk`와 함께 `CARDINAL_ADMIN_BACKEND=sdk`를 줄 때만 사용. 이름은 `cardinal` (`CARDINAL_ADMIN`으로 바꿈, `CARDINAL_ADMIN=0`이면 끔)
 - 처음 켤 때 세션 기록(행)을 만들고, 그 뒤로는 **그 행 하나를 계속 씀** → 카디널 세션 ID(`id`)도 claude 대화 ID(`claude_session_id`)도 안 바뀜
 - 서버가 요청을 받기 시작하면 이어서 띄움 (`resume_on_start`와 같은 길, 카디널 MCP 에 붙어야 해서)
 - 같은 이름의 SDK 세션이 이미 있으면 그걸 관리자로 바꿔서 이어감. tmux 세션이 그 이름을 쓰고 있으면 경고만 남기고 안 띄움
@@ -54,11 +66,13 @@
 
 | 파일 | |
 | --- | --- |
-| `server/cardinal_server/sdk.py` | `ADMIN_PROMPT`, `SdkManager.ensure_admin`, 대화 파일 없을 때 같은 ID 로 시작, 지우기·새 대화 막기 |
-| `server/cardinal_server/mcp_server.py` | `/mcp/admin`, 관리 도구, 관리자 `session_kill` 막기 |
-| `server/cardinal_server/sessions.py` | 이름 예약, `restart` (sdk/tmux 공통) |
-| `server/cardinal_server/config.py` | `CARDINAL_ADMIN` |
-| `server/cardinal_server/app.py` | `/api/health`의 `admin`, 세션 행 `admin` |
+| `server/cardinal_server/admin.py` | 이중화 tmux 관리자(`AdminManager`): `claude`+`agy` 생성·복구, 선택 유지, 공유 기록(`stage-history.md`), 한도 소진 감지·자동 승계 |
+| `server/cardinal_server/sdk.py` | `ADMIN_PROMPT`, `SdkManager.ensure_admin` (`CARDINAL_ADMIN_BACKEND=sdk` 전용) |
+| `server/cardinal_server/mcp_server.py` | `/mcp/admin`, 관리 도구, tmux/SDK 관리자 판별 및 `session_kill` 막기 |
+| `server/cardinal_server/sessions.py` | 관리자 예약 이름·`purge` 보호, `restart` (sdk/tmux 공통) |
+| `server/cardinal_server/config.py` | `CARDINAL_ADMIN`, `CARDINAL_ADMIN_BACKEND` |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage/admin/*`, `/api/health`의 `admin`, 세션 행 `admin` |
+| `src/session.ts`, `src/cli.ts`, `src/store.ts` | tmux 관리자 세션 생성(`--admin`, `--admin-base`), `/mcp/admin` 연결, 관리자·스테이지 프롬프트 |
 
 ## 확인한 것
 

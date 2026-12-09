@@ -150,9 +150,14 @@ class CardinalMcp:
         return row if row and not row.get("deleted_at") else None
 
     def is_admin(self, row: dict) -> bool:
-        """관리자 세션: 서버가 띄운 SDK 마스터 (settings.admin 이름 + sdk_options.admin)"""
-        return (bool(self.settings.admin) and row["name"] == self.settings.admin and row.get("backend") == "sdk"
-                and row["role"] == "master" and bool((row.get("sdk_options") or {}).get("admin")))
+        """관리자 세션: tmux 이중화 관리자(<base>-claude / <base>-agy) 또는 SDK 관리자(<base>)"""
+        if not self.settings.admin or row.get("role") != "master":
+            return False
+        if self.settings.admin_backend == "tmux":
+            names = {f"{self.settings.admin}-claude", f"{self.settings.admin}-agy"}
+            return row.get("backend") == "tmux" and row["name"] in names and bool(row.get("admin"))
+        return (row["name"] == self.settings.admin and row.get("backend") == "sdk"
+                and bool((row.get("sdk_options") or {}).get("admin")))
 
     def _allowed(self, row: dict, level: str) -> bool:
         if level == "admin":

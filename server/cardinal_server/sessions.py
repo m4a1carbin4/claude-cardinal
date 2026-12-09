@@ -27,13 +27,14 @@ class SessionError(Exception):
 
 class Sessions:
     def __init__(self, settings: Settings, db: DB, cli: Cli, ingestor: Ingestor, sdk: SdkManager | None,
-                 drive: Drive):
+                 drive: Drive, admin_mgr: Any = None):
         self.settings = settings
         self.db = db
         self.cli = cli
         self.ingestor = ingestor
         self.sdk = sdk
         self.drive = drive
+        self.admin_mgr = admin_mgr
 
     def backend_of(self, name: str) -> str | None:
         row = self.db.session_by_name(name)
@@ -74,7 +75,9 @@ class Sessions:
             raise SessionError("SDK 세션은 claude 만 (agy 는 backend=tmux)")
         if not NAME_RE.match(name):
             raise SessionError(f"세션 이름 규칙 위반: {name} (영문/숫자/-/_ , 최대 48자)")
-        if name == self.settings.admin and self.settings.sdk:
+        if self.admin_mgr and name in self.admin_mgr.reserved_names():
+            raise SessionError(f"관리자 세션 예약 이름: {name} (서버가 띄움, 다른 세션엔 못 씀)")
+        if name == self.settings.admin and self.settings.sdk and self.settings.admin_backend == "sdk":
             raise SessionError(f"관리자 세션 이름: {name} (서버가 띄움, 다른 세션엔 못 씀)")
         existing = self.db.session_by_name(name)
         if backend == "sdk":
@@ -153,6 +156,8 @@ class Sessions:
             raise SessionError(str(e))
 
     def is_admin(self, name: str) -> bool:
+        if self.admin_mgr and self.admin_mgr.is_admin_name(name):
+            return True
         return bool(self.sdk and self.sdk.admin and self.sdk.admin.name == name)
 
     async def restart(self, name: str, resume: bool = True) -> dict:
@@ -181,6 +186,8 @@ class Sessions:
             except SdkError as e:
                 raise SessionError(str(e))
             return
+        if purge and self.admin_mgr and self.admin_mgr.is_admin_name(name):
+            raise SessionError(f"관리자 세션 {name} 은 지울(purge) 수 없음 (끄기만 가능, 재시작 시 이어서 뜸)")
         try:
             await self.cli.run("kill", name, *(["--purge"] if purge else []))
         except CliError as e:

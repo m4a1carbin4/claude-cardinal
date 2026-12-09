@@ -129,6 +129,8 @@ async function main() {
     options: {
       role: { type: 'string' },
       agent: { type: 'string' },
+      admin: { type: 'boolean' },
+      'admin-base': { type: 'string' },
       tools: { type: 'boolean' },
       prompt: { type: 'string' },
       cwd: { type: 'string' },
@@ -166,6 +168,8 @@ async function main() {
         trust: o.trust,
         noMcp: o['no-mcp'],
         agent,
+        admin: o.admin,
+        adminBase: o['admin-base'],
       });
       if (o.wait) {
         // 초기 프롬프트 있으면 첫 턴이 끝날 때(Stop)까지, 없으면 뜰 때(SessionStart)까지

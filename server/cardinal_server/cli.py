@@ -49,10 +49,15 @@ class Cli:
     # 자주 쓰는 것들
 
     async def new(self, name: str, role: str = "worker", prompt: str | None = None, claude_args: list[str] | None = None,
-                  cwd: str | None = None, trust: bool = False, parent: dict | None = None, agent: str | None = None):
+                  cwd: str | None = None, trust: bool = False, parent: dict | None = None, agent: str | None = None,
+                  admin: bool = False, admin_base: str | None = None):
         args = ["new", name, "--role", role]
         if agent and agent != "claude":
             args += ["--agent", agent]
+        if admin:
+            args.append("--admin")
+            if admin_base:
+                args += ["--admin-base", admin_base]
         if prompt:
             args += ["--prompt", prompt]
         if cwd:
