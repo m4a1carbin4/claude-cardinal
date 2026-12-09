@@ -217,6 +217,10 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 코드: `web/src/stage-page/activity.ts` (개발자 도구에서 `activity.update({ alive: true, state: 'busy', tool: 'Bash' })` 로 만져 볼 수 있음).
 
+## 카디널 타일 화면에 끼우기
+
+카디널 페이지의 `⊞ 타일` 화면에서 `🎭 스테이지 칸` (또는 칸 드롭다운의 `🎭 스테이지`)을 고르면 세션 칸들과 나란히 스테이지가 뜸. `/stage?embed=1` 을 `iframe` 으로 끼우는 방식이라 기능은 같고, 카디널로 가는 링크만 숨김. 자세한 건 [웹 UI](web-ui.md#타일-배치-화면-쪼개기).
+
 ## 앱으로 설치 (PWA)
 
 `/stage` 는 PWA 라서 (메인 화면 `/` 도 같은 방식으로 따로 설치됨: `web/public/cardinal.webmanifest`, 같은 서비스 워커) 안드로이드 Chrome 등에서 "앱 설치 / 홈 화면에 추가"로 설치할 수 있다 (설치하면 주소창 없이 `/stage` 가 바로 열림).

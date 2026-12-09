@@ -64,6 +64,7 @@ Turn on `⊞ 타일` (Tile) in the top bar to split the session view horizontall
 - Pane header: session picker (dropdown) · `⇥` add a pane to the right · `⤓` add a pane below · `✕` close the pane (the session itself stays). Up to 12 panes.
 - **Drag a session** from the left list onto a pane: dropping in the middle replaces that pane, dropping on an edge (left/right/top/bottom quarter) creates a new pane on that side. A session already open in another pane is moved, not duplicated.
 - Clicking a session in the list opens it in the **focused pane** (highlighted border). If it is already open, only focus moves there.
+- **Stage pane**: the pane picker's `🎭 스테이지` entry, the top `🎭 스테이지 칸` button (or clicking the `스테이지` chip in the status menu while tiled) puts the Stage page (character + admin chat) in one pane. It is `/stage?embed=1` in an `iframe`, so it behaves like a separately opened Stage tab (microphone and voice included). Only one Stage pane exists (an existing one just gets focus). Ctrl/⌘-click the chip to open a new tab instead.
 - Drag the line between panes to resize. `격자 정리` (grid: first 4 alive sessions) · `하나로` (back to one pane).
 - Inside a pane the session view starts with its info and tab rows folded to give the body room (`▾/▸` unfolds; the tile fold state is remembered separately). Each pane has its own tabs (terminal, conversation, send, …).
 - The layout is saved in this browser only (`localStorage` `cardinal.tiles`). Code: `web/src/layout.ts` (tree/split/size model), `web/src/components/TileArea.tsx`.

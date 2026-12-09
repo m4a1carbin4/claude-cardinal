@@ -124,6 +124,10 @@ Alerts: when an answer is needed the tab title gets a `❗` prefix. If it needs 
 
 Code: `web/src/stage-page/activity.ts` (try it in dev tools: `activity.update({ alive: true, state: 'busy', tool: 'Bash' })`).
 
+## Embedding in the Cardinal tile view
+
+In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (or `🎭 스테이지` in a pane's dropdown) to show the Stage next to session panes. It embeds `/stage?embed=1` in an `iframe`, so it works the same; only the link back to Cardinal is hidden. See [Web UI](web-ui.en.md).
+
 ## Install as an app (PWA)
 
 `/stage` is a PWA (the main page `/` installs separately the same way: `web/public/cardinal.webmanifest`, same service worker): Android Chrome and others offer "Install app / Add to Home screen" (it then opens `/stage` without the address bar).

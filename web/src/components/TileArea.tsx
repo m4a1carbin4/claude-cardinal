@@ -1,6 +1,6 @@
 // 타일 화면: 세션 칸들을 가로/세로로 쪼개서 나란히 보여줌 (layout.ts 가 트리, 여기는 그리기)
 import { type DragEvent, type PointerEvent, useRef, useState } from 'react';
-import { type Node, type Side, SESSION_DRAG, type useTiles } from '../layout';
+import { type Node, type Side, SESSION_DRAG, STAGE, type useTiles } from '../layout';
 import type { Session } from '../types';
 import { SessionView } from './SessionView';
 
@@ -136,6 +136,7 @@ function Pane({
     if (!focused) tiles.setFocus(id);
     onFocusSession(session?.name ?? null);
   };
+  const isStage = missing === STAGE;
 
   return (
     <div
@@ -163,14 +164,17 @@ function Pane({
       <div className="pane-head">
         <select
           className="pane-pick"
-          value={session?.name ?? ''}
+          value={isStage ? STAGE : (session?.name ?? '')}
           onChange={(e) => {
             tiles.setSession(id, e.target.value || null);
-            onFocusSession(e.target.value || null);
+            onFocusSession(e.target.value && e.target.value !== STAGE ? e.target.value : null);
           }}
           title="이 칸에 보여줄 세션"
         >
-          <option value="">{missing ? `${missing} (없음)` : '세션 고르기…'}</option>
+          <option value="">{missing && !isStage ? `${missing} (없음)` : '세션 고르기…'}</option>
+          <option value={STAGE} disabled={shown.has(STAGE) && !isStage}>
+            🎭 스테이지{shown.has(STAGE) && !isStage ? ' (다른 칸에 열림)' : ''}
+          </option>
           {alive.map((s) => (
             <option key={s.id} value={s.name} disabled={shown.has(s.name) && s.name !== session?.name}>
               {s.name}
@@ -192,7 +196,9 @@ function Pane({
         )}
       </div>
       <div className="pane-body">
-        {session ? (
+        {isStage ? (
+          <iframe className="pane-stage" src="/stage?embed=1" title="스테이지" allow="microphone; autoplay; clipboard-write" />
+        ) : session ? (
           <SessionView key={session.id} session={session} version={version} ideHost={ideHost} tile onGone={() => tiles.setSession(id, null)} />
         ) : (
           <div className="empty">위에서 세션을 고르거나 왼쪽 목록에서 끌어다 놓으세요</div>
