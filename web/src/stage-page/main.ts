@@ -1,12 +1,13 @@
-// 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)를 관리자 세션에 바로 붙임 (docs/stage.md).
-// 사람이 쓴 말 → /ws/sdk/<관리자> 로 보냄, 관리자 답 → 캐릭터 대사
+// 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)를 이중화 관리자 세션에 붙임 (docs/stage.md).
+// claude 관리자 → 아로나, agy 관리자 → 프라나 (동일 스테이지 템플릿에서 모델·모션 데이터만 교체)
 import { ApiError, api, currentToken, wsUrl } from '../api';
-import { BackgroundLayer, CharacterStage, SpineRenderer } from '../stage';
+import { BackgroundLayer, CharacterStage, SpineRenderer, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
 import { createActivity } from './activity';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
 import { lastEmotion, toLines } from './lines';
 import { mountMic, setReplying } from './mic';
+import { pranaCharacter, pranaEmotion, pranaModel } from './prana';
 import { TtsManager } from './tts/manager';
 import { mountTts } from './tts/panel';
 import { stagePlayer } from './tts/player';
@@ -16,11 +17,40 @@ import './stage.css';
 const MARK = '[스테이지]';
 const READ_ALL_KEY = 'cardinal.stage.readAll';
 const SOUND_KEY = 'cardinal.stage.sound';
-const WAKE_REPLIES = [
-  { text: '네, 선생님! 말씀하세요.', emotion: 20 },
-  { text: '부르셨어요, 선생님?', emotion: 2 },
-  { text: '네! 듣고 있어요.', emotion: 3 },
-];
+
+type AdminAgent = 'claude' | 'agy';
+
+interface StageProfile {
+  model: SpineModel;
+  character: CharacterDef;
+  emotions?: (emotion: number) => string | null;
+  wakeReplies: { text: string; emotion: number }[];
+  shortLabel: string;
+}
+
+const PROFILES: Record<AdminAgent, StageProfile> = {
+  claude: {
+    model: aronaModel,
+    character: aronaCharacter,
+    wakeReplies: [
+      { text: '네, 선생님! 말씀하세요.', emotion: 20 },
+      { text: '부르셨어요, 선생님?', emotion: 2 },
+      { text: '네! 듣고 있어요.', emotion: 3 },
+    ],
+    shortLabel: 'Claude · 아로나',
+  },
+  agy: {
+    model: pranaModel,
+    character: pranaCharacter,
+    emotions: pranaEmotion,
+    wakeReplies: [
+      { text: '네, 선생님. 말씀하십시오.', emotion: 15 },
+      { text: '부르셨습니까, 선생님?', emotion: 2 },
+      { text: '프라나, 수신 중입니다.', emotion: 3 },
+    ],
+    shortLabel: 'agy · 프라나',
+  },
+};
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusDot = $<HTMLSpanElement>('status-dot');
@@ -97,15 +127,6 @@ function setStatus(kind: 'ok' | 'busy' | 'off' | 'warn', text: string) {
   statusText.textContent = text;
 }
 
-const renderer = new SpineRenderer(aronaModel);
-const stage = new CharacterStage({
-  container: $('stage'),
-  character: aronaCharacter,
-  renderer,
-  background: new BackgroundLayer([{ image: BACKGROUND, depth: 0.5 }], 20),
-  // 음성(TTS): 생성 중인 PCM 을 빈틈 없이 이어 재생, 소리 크기로 입 모양 (tts/player.ts)
-  agent: { player: stagePlayer },
-});
 mountPanelToggle([$('panel')]);
 
 // ---- 음성 (ZONOS3-Mini 스트리밍 TTS, docs/stage.md "목소리") ----
@@ -114,35 +135,70 @@ void tts.init();
 // 소리가 있는 대사는 끝나고 잠깐만 쉬고 다음 줄 (기본 0.8초는 말이 끊겨 들림)
 const TTS_HOLD_MS = 250;
 
-/** 대사 한 줄: 말할 수 있으면 음성도 같이 (생성은 큐에 넣는 순간 뒤에서 시작해서 앞 줄 재생 중에 다음 줄을 만듦) */
-function say(text: string, emotion: number | null) {
+// ---- 동적 캐릭터 스테이지 (동일 템플릿: claude = 아로나, agy = 프라나) ----
+let stage: CharacterStage | null = null;
+let mountedAgent: AdminAgent | null = null;
+let stageReady: Promise<void> = Promise.resolve();
+let speechGen = 0; // hush/교체 시 이전 대기 대사 무효화
+let suppressNextTurnHush = false;
+let activity: ReturnType<typeof createActivity> | null = null;
+
+/** 말 끊기: 지금 대사와 기다리는 대사, 생성 중인 음성까지 */
+function hush() {
+  speechGen += 1;
+  stage?.agent.interrupt();
+  tts.stopAll();
+}
+
+function switchCharacter(agent: AdminAgent) {
+  if (mountedAgent === agent && stage) return;
+  const profile = PROFILES[agent];
+  hush();
+  stage?.destroy();
+  mountedAgent = agent;
+
+  const nextRenderer = new SpineRenderer(profile.model);
+  const nextStage = new CharacterStage({
+    container: $('stage'),
+    character: profile.character,
+    renderer: nextRenderer,
+    background: new BackgroundLayer([{ image: BACKGROUND, depth: 0.5 }], 20),
+    // 음성(TTS): 생성 중인 PCM 을 빈틈 없이 이어 재생, 소리 크기로 입 모양 (tts/player.ts)
+    agent: { player: stagePlayer, emotions: profile.emotions },
+  });
+  stage = nextStage;
+
+  const anchor = $('stage').querySelector<HTMLElement>('.ba-stage__character')!;
+  if (!activity) {
+    activity = createActivity({ anchor, sound: () => soundBox.checked, baseTitle: document.title });
+  } else {
+    activity.setAnchor(anchor);
+  }
+  // 개발자 도구에서 만져 보기용
+  Object.assign(window, { stage: nextStage, renderer: nextRenderer, tts, activity, switchCharacter });
+
+  stageReady = nextStage
+    .start()
+    .catch((e) =>
+      note('sys', `${profile.character.name} 캐릭터를 못 불러옴: ${(e as Error).message} (docs/stage.md 의 리소스 준비 참고)`),
+    );
+}
+
+/** 대사 한 줄: 캐릭터 전환 중이면 준비된 뒤 재생, 말할 수 있으면 음성도 같이 */
+async function say(text: string, emotion: number | null) {
+  const gen = speechGen;
+  await stageReady;
+  if (gen !== speechGen || !stage) return;
   const audio = tts.line(text);
   return stage.agent.play({ text, emotion, audio, holdMs: audio ? TTS_HOLD_MS : undefined });
 }
 
-/** 말 끊기: 지금 대사와 기다리는 대사, 생성 중인 음성까지 */
-function hush() {
-  stage.agent.interrupt();
-  tts.stopAll();
-}
-
 mountTts($('tts'), tts, (text, audio) => {
   hush();
-  void stage.agent.play({ text, audio, holdMs: TTS_HOLD_MS });
+  void stageReady.then(() => stage?.agent.play({ text, audio, holdMs: TTS_HOLD_MS }));
 });
-
-// 관리자가 지금 뭘 하는지(생각/도구/답 필요)를 캐릭터 옆 배지로
-const activity = createActivity({
-  anchor: $('stage').querySelector<HTMLElement>('.ba-stage__character')!,
-  sound: () => soundBox.checked,
-  baseTitle: document.title,
-});
-// 개발자 도구에서 만져 보기용: stage.agent.play({ text, emotion }), renderer.setExpression('05'), tts.state, activity.update({ alive: true, state: 'busy', tool: 'Bash' })
-Object.assign(window, { stage, renderer, tts, activity });
 
 // ---- 관리자 세션 연결 (/ws/stage: tmux 이중화 claude+agy 또는 레거시 SDK) ----
-
-type AdminAgent = 'claude' | 'agy';
 
 interface AgentInfo {
   name: string;
@@ -182,7 +238,7 @@ function renderAdminBar() {
     btn.classList.toggle('exhausted', !!info?.exhausted);
     const dot = btn.querySelector('.dot');
     if (dot) dot.className = dotClass(info);
-    const label = a === 'claude' ? 'Claude' : 'agy';
+    const label = PROFILES[a].shortLabel;
     const suffix = info?.exhausted ? ' (소진)' : info && !info.alive ? ' (꺼짐)' : '';
     btn.title = info?.exhausted
       ? `${info.name}: 사용량 소진 (${info.exhausted.reason})`
@@ -209,11 +265,12 @@ function applyAdminState(m: any) {
   if (m.mode === 'tmux' || m.mode === 'sdk') mode = m.mode;
   if (m.active === 'claude' || m.active === 'agy') activeAgent = m.active;
   if (m.agents) agentsInfo = m.agents;
+  switchCharacter(activeAgent);
   renderAdminBar();
 
   const s = m.status ?? m;
-  activity.update(s);
-  const tag = mode === 'tmux' ? `[${activeAgent}] ` : '';
+  activity?.update(s);
+  const tag = mode === 'tmux' ? `[${PROFILES[activeAgent].character.name}] ` : '';
   if (!s.alive) setStatus('off', `${tag}관리자 꺼져 있음`);
   else if (s.state === 'busy') setStatus('busy', s.tool ? `${tag}작업 중 · ${s.tool}` : `${tag}생각 중…`);
   else if (s.state === 'waiting') setStatus('warn', `${tag}확인 대기 · 터미널에서 답해 주세요`);
@@ -247,10 +304,14 @@ function onMessage(m: any) {
       ourTurn = m.origin === 'stage' || String(m.prompt ?? '').startsWith(MARK);
       if (m.agent === 'claude' || m.agent === 'agy') {
         activeAgent = m.agent;
+        switchCharacter(activeAgent);
         renderAdminBar();
       }
-      // 스테이지에서 새로 말을 걸었으면 하던 말은 끊음
-      if (ourTurn) hush();
+      // 스테이지에서 새로 말을 걸었으면 하던 말은 끊음 (직전 승계 안내는 유지)
+      if (ourTurn) {
+        if (suppressNextTurnHush) suppressNextTurnHush = false;
+        else hush();
+      }
       emotion = null;
       setReplying(ourTurn); // 호출어: 스테이지 턴이 도는 동안과 끝난 뒤 잠깐은 이름 없이 받음
       break;
@@ -259,27 +320,26 @@ function onMessage(m: any) {
       setReplying(false);
       break;
     case 'failover': {
-      const from = m.from ?? 'claude';
-      const to = m.to ?? 'agy';
+      const from: AdminAgent = m.from === 'agy' ? 'agy' : 'claude';
+      const to: AdminAgent = m.to === 'claude' ? 'claude' : 'agy';
       const reason = m.reason ? ` (${m.reason})` : '';
-      note('failover', `⚡ ${from} → ${to} 작업 승계${reason}`);
-      if (to === 'claude' || to === 'agy') {
-        activeAgent = to;
-        renderAdminBar();
-      }
+      note('failover', `⚡ ${PROFILES[from].character.name}(${from}) → ${PROFILES[to].character.name}(${to}) 작업 승계${reason}`);
+      activeAgent = to;
+      switchCharacter(to);
+      renderAdminBar();
       if (m.prompt) {
-        hush();
+        suppressNextTurnHush = true;
         void say(
           from === 'claude' && to === 'agy'
-            ? '클로드 사용량이 소진되어 agy 관리자로 이어서 처리할게요!'
-            : `${to} 관리자로 작업을 이어받을게요!`,
+            ? '클로드 사용량이 소진되어 프라나가 이어서 처리하겠습니다.'
+            : `${PROFILES[to].character.name}가 작업을 이어받겠습니다.`,
           4,
         );
       }
       break;
     }
     case 'pending':
-      activity.update({ alive: true, state: 'waiting' });
+      activity?.update({ alive: true, state: 'waiting' });
       note('sys', `관리자(${m.session ?? activeAgent}) 확인 대기: ${m.detail ?? m.pending?.tool ?? '질문'} → 터미널 탭에서 확인해 주세요`);
       break;
     case 'result':
@@ -328,7 +388,7 @@ function connectStage() {
     sock.onclose = (e) => {
       ws = null;
       setReplying(false);
-      activity.update({ alive: false });
+      activity?.update({ alive: false });
       setStatus('off', e.code === 4401 ? '토큰 필요 (메인 화면에서 입력)' : '연결 끊김 · 다시 붙는 중');
       if (e.code === 4401 || e.code === 4404) return;
       setTimeout(open, retry);
@@ -368,6 +428,7 @@ for (const a of ['claude', 'agy'] as const) {
   agentBtns[a].addEventListener('click', () => {
     if (mode !== 'tmux' || activeAgent === a) return;
     activeAgent = a;
+    switchCharacter(a);
     renderAdminBar();
     sendWs({ type: 'select', agent: a });
   });
@@ -398,12 +459,13 @@ mountMic($('mic'), (text, send) => {
   input.focus();
 }, () => {
   // 호출어: 이름만 불렀을 때 대답 (관리자에겐 안 보냄)
-  const reply = WAKE_REPLIES[Math.floor(Math.random() * WAKE_REPLIES.length)];
+  const list = PROFILES[activeAgent].wakeReplies;
+  const reply = list[Math.floor(Math.random() * list.length)];
   hush();
   void say(reply.text, reply.emotion);
 }, () => {
   // 사람이 말하기 시작하면 캐릭터는 말을 멈춤 (끼어들기)
-  if (stage.agent.busy) hush();
+  if (stage?.agent.busy) hush();
 });
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -418,11 +480,12 @@ stopBtn.addEventListener('click', () => {
   }
 });
 
-void stage.start().catch((e) => note('sys', `캐릭터를 못 불러옴: ${(e as Error).message} (docs/stage.md 의 리소스 준비 참고)`));
-
 api.health().then(
   (h) => {
     const admin = h.admin;
+    const initial: AdminAgent = admin?.active === 'agy' ? 'agy' : 'claude';
+    activeAgent = initial;
+    switchCharacter(initial);
     if (!admin) {
       setStatus('off', '관리자 세션 없음 (CARDINAL_ADMIN 확인)');
       return;
@@ -431,7 +494,10 @@ api.health().then(
     chatLink.textContent = admin.backend === 'sdk' ? `${admin.name} 대화 탭` : `${admin.name} 터미널`;
     connectStage();
   },
-  (e) => setStatus('off', e instanceof ApiError && e.status === 401 ? '토큰 필요 (메인 화면에서 입력)' : '서버에 못 붙음'),
+  (e) => {
+    switchCharacter('claude');
+    setStatus('off', e instanceof ApiError && e.status === 401 ? '토큰 필요 (메인 화면에서 입력)' : '서버에 못 붙음');
+  },
 );
 
 // PWA: 서비스 워커 등록 (설치 가능 조건). 안 되는 환경(http 도메인 등)이면 그냥 일반 웹페이지로 동작

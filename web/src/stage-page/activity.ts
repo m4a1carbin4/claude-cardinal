@@ -36,7 +36,8 @@ export interface ActivityOptions {
   baseTitle: string;
 }
 
-export function createActivity({ anchor, sound, baseTitle }: ActivityOptions) {
+export function createActivity({ anchor: initialAnchor, sound, baseTitle }: ActivityOptions) {
+  let anchor = initialAnchor;
   const badge = document.createElement('div');
   badge.className = 'st-activity';
   badge.setAttribute('role', 'status');
@@ -61,7 +62,8 @@ export function createActivity({ anchor, sound, baseTitle }: ActivityOptions) {
     const y = Math.min(Math.max(8, r.top + r.height * ANCHOR.y), window.innerHeight - 120);
     badge.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   }
-  new ResizeObserver(place).observe(anchor);
+  const ro = new ResizeObserver(place);
+  ro.observe(anchor);
   window.addEventListener('resize', place);
 
   // ---- 알림 (탭 제목 · 앱 배지 · 알림음) ----
@@ -143,6 +145,13 @@ export function createActivity({ anchor, sound, baseTitle }: ActivityOptions) {
   }
 
   return {
+    setAnchor(nextAnchor: HTMLElement) {
+      if (nextAnchor === anchor) return;
+      ro.disconnect();
+      anchor = nextAnchor;
+      ro.observe(anchor);
+      requestAnimationFrame(place);
+    },
     update(s: SessionState) {
       const next = kindOf(s);
       const prev = kind;

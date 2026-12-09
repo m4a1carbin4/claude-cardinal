@@ -12,7 +12,8 @@
 
 ```
 ~/.cardinal/stage-assets/
-  arona_spr/arona_spr.skel, arona_spr.atlas, arona_spr.png   # Spine 4.2
+  arona_spr/arona_spr.skel, arona_spr.atlas, arona_spr.png   # Spine 4.2 (claude 관리자 = 아로나)
+  prana_spr/NP0035_spr.skel, NP0035_spr.atlas, NP0035_spr.png # Spine 4.2 (agy 관리자 = 프라나)
   bg/BG_AronaRoom.jpg
 ```
 
@@ -28,8 +29,8 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 
 ## 흐름
 
-1. 페이지가 `/api/health`에서 관리자 상태를 확인하고 `/ws/stage`에 붙음 (기본: tmux 이중화 관리자 `cardinal-claude` + `cardinal-agy`, `CARDINAL_ADMIN_BACKEND=sdk`면 레거시 SDK 관리자로 브리지)
-2. 패널 상단의 `Claude` / `agy` 버튼으로 요청 대상 세션을 교차 선택 가능. 선택하지 않으면 이전 마지막 사용 세션(`admin_state.json`, 최초 기본값 `claude`)으로 전달됨
+1. 페이지가 `/api/health`에서 관리자 상태를 확인하고 `/ws/stage`에 붙음 (기본: tmux 이중화 관리자 `cardinal-claude` = 아로나, `cardinal-agy` = 프라나, `CARDINAL_ADMIN_BACKEND=sdk`면 레거시 SDK 관리자로 브리지)
+2. 패널 상단의 `Claude · 아로나` / `agy · 프라나` 버튼으로 요청 대상 세션을 교차 선택하면 같은 스테이지 템플릿에서 캐릭터 모델·모션 데이터가 아로나 ↔ 프라나로 즉시 전환됨. 선택하지 않으면 이전 마지막 사용 세션(`admin_state.json`, 최초 기본값 `claude`)으로 전달됨
 3. 서버(`AdminManager`)가 `[스테이지] <말>` 형식으로 활성 tmux 관리자 세션에 전달하며, 다른 에이전트에서 전환·승계된 경우 미동기화 공유 대화 요약과 공유 작업 위치(`/sessions/cardinal/NOTES.md`, `stage-history.md`)를 `[인수인계]` 헤더로 함께 넘김
 4. 서버가 트랜스크립트(Claude `.jsonl` / agy `transcript.jsonl`)를 실시간 감시해 텍스트 블록이 생길 때마다 `message`로 스트리밍 → 스테이지가 말풍선·표정(`[emo:NN]`)·TTS로 재생하고, 완료된 턴은 공유 기록(`/sessions/cardinal/stage-history.md`)에 저장함
 5. **클로드 사용량 소진 시 자동 승계**: `claude` 턴의 응답 또는 tmux 화면에서 한도/사용량 소진이 감지되면 원시 오류 대신 `failover` 이벤트를 보내고, 활성 세션을 `agy`로 자동 전환해 직전 작업 맥락과 함께 동일 요청을 `cardinal-agy`로 이어 처리함
@@ -233,7 +234,7 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 | 파일 | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts` 캐릭터 설정, `stage.css`) |
+| `web/stage.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·캐릭터 전환, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
 | `web/src/stage-page/wake.ts` | 호출어: 이름으로 시작하는지 (자모로 풀어 비슷한 것까지) |
 | `web/src/stage-page/tts/` | 목소리: `backend.ts` 엔진 둘(기기·호스트)·스트리밍 생성·wav/npy/slerp, `player.ts` 빈틈 없는 PCM 재생(입 모양), `manager.ts` 엔진 고르기·대사 생성 큐·끊기, `voices.ts` 목소리 저장소·엔진별 화자 필드, `panel.tsx` 패널 줄, `designer.tsx` 목소리 디자인 창 |
 | `server/cardinal_server/stage_tts.py` | 호스트 TTS 프록시(스트리밍 그대로), zonos3-server 띄우기·끄기, 목소리 저장소 |
