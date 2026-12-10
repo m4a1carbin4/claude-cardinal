@@ -166,6 +166,9 @@ export default function App() {
                 >
                   격자 정리
                 </button>
+                <button className="ghost small" onClick={() => tiles.openStage()} title="스테이지(캐릭터 + 관리자 대화)를 칸으로 열기">
+                  🎭 스테이지 칸
+                </button>
                 <button className="ghost small" onClick={() => tiles.reset()} title="칸을 하나로">
                   하나로
                 </button>
@@ -237,6 +240,13 @@ export default function App() {
                 href="/stage"
                 target="_blank"
                 rel="noopener"
+                onClick={(e) => {
+                  // 타일 화면이면 새 탭 대신 칸으로 (Ctrl/⌘/가운데 클릭은 그대로 새 탭)
+                  if (tiled && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    tiles.openStage();
+                  }
+                }}
                 title={
                   health.admin.backend === 'tmux'
                     ? `이중 tmux 관리자(${health.admin.name}, 활성: ${health.admin.active ?? 'claude'})와 캐릭터로 대화`
