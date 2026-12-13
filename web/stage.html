@@ -16,7 +16,8 @@
   </head>
   <body>
     <div id="stage"></div>
-    <div id="panel" class="st-panel">
+    <!-- 오른쪽 대화 패널: 히스토리 + 입력을 한 칸에 (ChatGPT 식). 위: 상태·관리자 선택, 가운데: 대화, 아래: 설정(접힘)·입력 -->
+    <aside id="panel" class="st-chat" aria-label="관리자 대화">
       <div class="st-head">
         <span id="status-dot" class="dot off"></span>
         <span id="status-text">연결 중…</span>
@@ -33,21 +34,27 @@
         <button type="button" id="admin-revive" class="st-mini" hidden title="꺼진 관리자 세션 다시 띄우기">복구</button>
         <button type="button" id="admin-reset" class="st-mini" hidden title="클로드 사용량 소진 표시 해제">한도 해제</button>
       </div>
-      <div id="log" class="st-log"></div>
-      <label class="st-check" title="끄면 스테이지에서 보낸 말의 답만 읽음. 켜면 다른 곳(웹 대화 탭, 채널)에서 시킨 일의 답도 읽음">
-        <input id="read-all" type="checkbox" /> 다른 곳 대화도 읽기
-      </label>
-      <div id="tts"></div>
-      <label class="st-check" title="관리자가 답을 기다리거나 15초 넘게 하던 일이 끝나면 짧은 소리 (탭 제목·앱 배지 알림은 늘 켜짐)">
-        <input id="sound" type="checkbox" /> 알림음 (답 필요 · 긴 작업 끝)
-      </label>
-    </div>
-    <form id="say" class="st-say">
-      <div id="mic" class="st-mic"></div>
-      <textarea id="say-text" rows="1" placeholder="관리자에게 말하기 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
-      <button type="submit">보내기</button>
-      <button id="stop" type="button" class="ghost" title="말풍선 멈추고 관리자 턴 중단">중단</button>
-    </form>
+      <div id="log" class="st-log" role="log" aria-live="polite"></div>
+      <details class="st-settings">
+        <summary>설정 · 목소리</summary>
+        <label class="st-check" title="끄면 스테이지에서 보낸 말의 답만 읽음. 켜면 다른 곳(웹 대화 탭, 채널)에서 시킨 일의 답도 읽음">
+          <input id="read-all" type="checkbox" /> 다른 곳 대화도 읽기
+        </label>
+        <div id="tts"></div>
+        <label class="st-check" title="관리자가 답을 기다리거나 15초 넘게 하던 일이 끝나면 짧은 소리 (탭 제목·앱 배지 알림은 늘 켜짐)">
+          <input id="sound" type="checkbox" /> 알림음 (답 필요 · 긴 작업 끝)
+        </label>
+      </details>
+      <form id="say" class="st-say">
+        <textarea id="say-text" rows="1" placeholder="관리자에게 메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+        <div class="st-say-bar">
+          <div id="mic" class="st-mic"></div>
+          <span class="st-spacer"></span>
+          <button id="stop" type="button" class="st-stop" hidden title="말풍선 멈추고 관리자 턴 중단">■ 중단</button>
+          <button type="submit" class="st-send" title="보내기 (Enter)" aria-label="보내기">↑</button>
+        </div>
+      </form>
+    </aside>
     <div id="echo" class="st-echo" aria-live="polite"></div>
     <script type="module" src="/src/stage-page/main.ts"></script>
   </body>

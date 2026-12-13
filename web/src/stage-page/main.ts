@@ -4,6 +4,7 @@ import { ApiError, api, currentToken, wsUrl } from '../api';
 import { BackgroundLayer, CharacterStage, SpineRenderer, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
 import { createActivity } from './activity';
+import { createChat } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
 import { lastEmotion, toLines } from './lines';
 import { mountMic, setReplying } from './mic';
@@ -106,14 +107,19 @@ soundBox.addEventListener('change', () => {
   }
 });
 
-function note(who: 'me' | 'admin' | 'sys' | 'failover', text: string) {
-  const row = document.createElement('div');
-  row.className = `log-row ${who}`;
-  row.textContent = text;
-  log.append(row);
-  while (log.children.length > 60) log.firstElementChild?.remove();
-  log.scrollTop = log.scrollHeight;
+const chat = createChat(log);
+const note = (who: 'me' | 'admin' | 'sys' | 'failover', text: string, agent?: string) => chat.add(who, text, agent);
+
+// 대화 패널이 열려 있으면 캐릭터 무대를 왼쪽으로 줄임 (body.chat-open, stage.css)
+// 안에 박힌 칸(iframe)이 좁으면 처음엔 닫아서 캐릭터를 먼저 보여줌
+document.body.classList.toggle('chat-open', window.innerWidth > 700);
+
+// 입력칸 높이: 글 길이에 따라 늘어나고 최대 160px
+function fitInput() {
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
 }
+input.addEventListener('input', fitInput);
 
 // 내가 보낸 말(글·음성 다)을 오른쪽 아래에 잠깐 보여 줌. 음성이 제대로 글자가 됐는지 바로 확인용
 let echoTimer: number | undefined;
@@ -129,7 +135,7 @@ function setStatus(kind: 'ok' | 'busy' | 'off' | 'warn', text: string) {
   statusText.textContent = text;
 }
 
-mountPanelToggle([$('panel')]);
+mountPanelToggle([$('panel')], (visible) => document.body.classList.toggle('chat-open', visible));
 
 // ---- 음성 (ZONOS3-Mini 스트리밍 TTS, docs/stage.md "목소리") ----
 const tts = new TtsManager();
@@ -263,6 +269,8 @@ function speak(text: string) {
   for (const l of lines) void say(l.text, l.emotion);
 }
 
+const agentLabel = (a: string | undefined) => (a === 'claude' || a === 'agy' ? PROFILES[a].character.name : (a ?? '관리자'));
+
 function applyAdminState(m: any) {
   if (m.mode === 'tmux' || m.mode === 'sdk') mode = m.mode;
   if (m.active === 'claude' || m.active === 'agy') activeAgent = m.active;
@@ -272,6 +280,8 @@ function applyAdminState(m: any) {
 
   const s = m.status ?? m;
   activity?.update(s);
+  chat.typing(!!s.alive && s.state === 'busy');
+  stopBtn.hidden = !(s.alive && s.state === 'busy');
   const tag = mode === 'tmux' ? `[${PROFILES[activeAgent].character.name}] ` : '';
   if (!s.alive) setStatus('off', `${tag}관리자 꺼져 있음`);
   else if (s.state === 'busy') setStatus('busy', s.tool ? `${tag}작업 중 · ${s.tool}` : `${tag}생각 중…`);
@@ -286,9 +296,9 @@ function loadHistoryOnce(items: any[] | undefined) {
     if (e.kind === 'handover') {
       note('failover', `⚡ ${e.from} → ${e.to} 승계 (${e.reason || '전환'})`);
     } else if (e.kind === 'turn') {
-      if (e.prompt) note('me', String(e.prompt));
+      if (e.prompt) note('me', String(e.prompt).replace(MARK, '').trim());
       const clean = String(e.reply || '').replace(/\[emo:\d{1,2}\]\s*/g, '').trim();
-      if (clean) note('admin', `[${e.agent}] ${clean}`);
+      if (clean) note('admin', clean, agentLabel(e.agent));
     }
   }
 }
@@ -352,8 +362,7 @@ function onMessage(m: any) {
       if (typeof m.text === 'string') {
         const text = m.text.trim();
         if (!text) return;
-        const prefix = mode === 'tmux' && m.agent ? `[${m.agent}] ` : '';
-        note('admin', `${prefix}${text.replace(/\[emo:\d{1,2}\]\s*/g, '')}`);
+        note('admin', text.replace(/\[emo:\d{1,2}\]\s*/g, ''), mode === 'tmux' ? agentLabel(m.agent ?? activeAgent) : agentLabel(undefined));
         if (ourTurn || readAll.checked) speak(text);
         break;
       }
@@ -365,7 +374,7 @@ function onMessage(m: any) {
         .map((b: any) => b.text as string)
         .join('\n\n');
       if (!text) return;
-      note('admin', text.replace(/\[emo:\d{1,2}\]\s*/g, ''));
+      note('admin', text.replace(/\[emo:\d{1,2}\]\s*/g, ''), agentLabel(undefined));
       if (ourTurn || readAll.checked) speak(text);
       break;
     }
@@ -422,6 +431,7 @@ function sendText(text: string): boolean {
       : { type: 'send', text: `${MARK} ${text}`, wait: false };
   sendWs(payload);
   note('me', text);
+  chat.toBottom();
   showEcho(text);
   return true;
 }
@@ -449,7 +459,10 @@ adminResetBtn.addEventListener('click', () => {
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (text && sendText(text)) input.value = '';
+  if (text && sendText(text)) {
+    input.value = '';
+    fitInput();
+  }
 });
 // 음성 입력: 바로 보내기(누르는 동안·계속 듣기는 늘, 버튼은 설정 따라)면 보내고, 아니면 입력창에 이어 붙임
 mountMic($('mic'), (text, send) => {
@@ -458,6 +471,7 @@ mountMic($('mic'), (text, send) => {
     return;
   }
   input.value = input.value.trim() ? `${input.value.trimEnd()} ${text}` : text;
+  fitInput();
   input.focus();
 }, () => {
   // 호출어: 이름만 불렀을 때 대답 (관리자에겐 안 보냄)

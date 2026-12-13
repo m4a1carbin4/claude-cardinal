@@ -2,7 +2,7 @@
 
 [한국어](stage.md) · Related: [admin session](admin-session.en.md), [SDK mode](sdk-mode.en.md)
 
-The `/stage` page. A character (Arona) and a background fill the screen, and what you type in the box at the bottom **goes straight to the admin session**. The admin's replies come out as the character's speech bubbles, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
+The `/stage` page. A character (Arona) and a background fill the screen, and what you type in the chat panel's input box on the right **goes straight to the admin session**. The admin's replies come out as the character's speech bubbles, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
 
 The `스테이지` chip at the top of the main UI opens it in a new tab (shown only when there is an admin session).
 
@@ -34,13 +34,20 @@ Without them the page shows "캐릭터를 못 불러옴" (couldn't load the char
 4. Only replies (`AssistantMessage` text) to stage turns are spoken. Replies to work from elsewhere (web chat tab, channels, MCP) only go to the log on the left. Turn on `다른 곳 대화도 읽기` (read other conversations too) to speak those as well
 5. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
 
+**Right-hand chat panel** (ChatGPT style): status and the `Claude · 아로나` / `agy · 프라나` switch → conversation → a collapsed `설정 · 목소리` (settings · voice) section → the input box, all in one column.
+
+- Your messages are rounded bubbles on the right; admin replies are plain text on the left under the agent's name (code blocks, `inline code` and **bold** are formatted; the name line is skipped when the same agent keeps talking). Failovers, waiting-for-answer and failures are small centered notes.
+- Three dots while the admin works. The input box's bottom row has 🎤, `■ 중단` (only while the admin is busy) and `↑` send. The box grows with the text up to 160 px. The list follows new messages only when you are near the bottom.
+- Only the last 200 lines stay in the DOM. On connect the page first fills in the last 12 turns the server sends.
+- While the panel is open the stage shrinks to make room (34vw, 320–440 px). At 700 px or narrower (phones, narrow panes) the panel covers the screen and `H` / the button shows just the character. Embedded in a Cardinal tile pane, a narrow page starts with the panel closed.
+
 Also:
 
 - 🎤 voice input: see [Voice input](#voice-input) below
 - `중단` (stop): stops the bubbles and interrupts the admin's turn
 - If the admin asks a question (permission / AskUserQuestion), the log says so. Answer it in the main UI's chat tab
 - Touching the character (head pats, tapping the halo or body) reacts only on the page and is not sent to the admin (saves tokens)
-- `H` or the top-right button hides the left panel
+- `H` or the top-right button hides the chat panel (while hidden, what you sent shows briefly at the bottom right)
 - From devtools: `stage.agent.play({ text, emotion })`, `renderer.setExpression('05')`
 
 ## Voice input
@@ -76,7 +83,7 @@ The turn-taking follows [ming-voice](https://github.com/JMS1717/ming-voice). Dif
 
 ## Voice (TTS)
 
-The character **reads its lines aloud** with [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini), streamed per line (first audio in ~0.15–0.3 s on the host CPU), with lip sync from the audio level. Click the `🔊` row in the left panel for settings. Full details (Korean): [stage.md › 목소리](stage.md#목소리-tts).
+The character **reads its lines aloud** with [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini), streamed per line (first audio in ~0.15–0.3 s on the host CPU), with lip sync from the audio level. Open `설정 · 목소리` in the chat panel to reach the `🔊` row. Full details (Korean): [stage.md › 목소리](stage.md#목소리-tts).
 
 - Two engines speaking the same v2 API: **device** (in-browser WebGPU, upstream `servers/web` `engine.js` in a worker, ~1 GB of model shards on first load, cached; served from `/stage-tts/engine` and `/stage-tts/models`) and **host** (Cardinal proxies `/api/stage/tts/v2/*` to a local CPU `zonos3-server`, chunks passed through unbuffered)
 - Mode (per browser): **auto** (device if WebGPU is real hardware with enough buffer limits and a bench line runs at RTF ≤ 0.6, host meanwhile/otherwise), device, host, off. The panel shows the active engine, voice, TTFA and RTF
@@ -139,13 +146,13 @@ In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (o
 
 ## Echo of what you sent
 
-What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in a small box at the bottom right, just above the input bar, so you can see that speech was transcribed correctly.
+What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in a small box at the bottom right (while the chat panel is hidden), so you can see that speech was transcribed correctly.
 
 ## Files
 
 | File | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection and input, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` character config, `stage.css`) |
+| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection and input, `chat.ts` conversation list (bubbles, formatting, dots), `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/listen.ts` | keeps the mic open, takes 16 kHz frames and cuts out speech (push-to-talk, hands-free) |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |

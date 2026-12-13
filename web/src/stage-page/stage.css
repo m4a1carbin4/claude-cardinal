@@ -12,25 +12,34 @@ body {
   inset: 0;
 }
 
-/* 말풍선을 입력창 위로 */
-.ba-dialogue {
-  bottom: 76px;
+/* 오른쪽 대화 패널 폭. 열려 있으면 캐릭터 무대는 그만큼 왼쪽으로 줄어듦 */
+:root {
+  --chat-w: clamp(320px, 34vw, 440px);
 }
 
-.st-panel {
+/* 말풍선은 이제 아래 입력창이 없으니 바닥 가까이 */
+.ba-dialogue {
+  bottom: 24px;
+}
+
+body.chat-open #stage {
+  right: var(--chat-w);
+}
+
+.st-chat {
   position: fixed;
-  top: 12px;
-  left: 12px;
+  top: 0;
+  right: 0;
+  bottom: 0;
   z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: min(340px, calc(100% - 24px));
-  max-height: calc(100% - 120px);
+  gap: 8px;
+  width: var(--chat-w);
   box-sizing: border-box;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgb(255 255 255 / 0.88);
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+  background: rgb(255 255 255 / 0.96);
+  box-shadow: -4px 0 18px rgb(0 0 0 / 0.22);
 }
 
 .st-head {
@@ -100,13 +109,6 @@ body {
 .st-mini:hover {
   background: #e8ecf8;
 }
-.log-row.failover {
-  background: #fff4e5;
-  color: #9a3412;
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .dot {
   width: 8px;
   height: 8px;
@@ -124,36 +126,144 @@ body {
   background: #c2410c;
 }
 
+/* 대화 목록 (ChatGPT 식): 내 말은 오른쪽 둥근 말풍선, 관리자 답은 왼쪽 글 (말풍선 없이) */
 .st-log {
+  flex: 1;
   overflow-y: auto;
   min-height: 0;
-  max-height: 40vh;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 14px;
+  padding: 6px 2px;
+  scroll-behavior: smooth;
+  overscroll-behavior: contain;
 }
-.st-log:empty {
-  display: none;
+.st-log:has(> .typing:only-child)::before {
+  content: '관리자에게 말을 걸어 보세요';
+  margin: auto;
+  color: #8a94ab;
+  font-size: 13px;
 }
 
-.log-row {
-  padding: 4px 8px;
-  border-radius: 8px;
+.msg.me {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 13px;
+  border-radius: 18px 18px 4px 18px;
+  background: #e7edfb;
+  color: #1d2b45;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 9em;
-  overflow: hidden;
 }
-.log-row.me {
-  align-self: flex-end;
-  background: #dfe9ff;
+.msg.admin {
+  align-self: flex-start;
+  max-width: 100%;
+  min-width: 0;
 }
-.log-row.admin {
-  background: #f1f3f7;
-}
-.log-row.sys {
-  color: #8a4b12;
+.msg.admin .who {
+  margin-bottom: 3px;
+  color: #3b5bab;
   font-size: 12px;
+  font-weight: 700;
+}
+.msg.admin.cont {
+  margin-top: -8px;
+}
+.msg.admin.cont .who {
+  display: none;
+}
+.msg.admin .body {
+  line-height: 1.6;
+  word-break: break-word;
+}
+.msg.admin .body p {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+}
+.msg.admin .body p:last-child {
+  margin-bottom: 0;
+}
+.msg.admin .body code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef0f6;
+  font: 12px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.msg.admin .body pre {
+  margin: 6px 0 8px;
+  padding: 9px 11px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: #1c2536;
+  color: #e6ebf7;
+}
+.msg.admin .body pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  white-space: pre;
+}
+
+/* 가운데 작은 알림 (승계·확인 대기·실패 등) */
+.note {
+  align-self: center;
+  max-width: 92%;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #f1f3f7;
+  color: #6a7590;
+  font-size: 12px;
+  text-align: center;
+  word-break: break-word;
+}
+.note.sys {
+  background: #fdf1e3;
+  color: #8a4b12;
+}
+.note.failover {
+  background: #fff4e5;
+  color: #9a3412;
+  font-weight: 500;
+}
+
+/* 관리자가 일하는 동안 점 셋 */
+.typing {
+  display: flex;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 4px 2px;
+}
+.typing[hidden] {
+  display: none;
+}
+.typing i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9aa6c4;
+  animation: st-bounce 1s infinite ease-in-out;
+}
+.typing i:nth-child(2) { animation-delay: 0.15s; }
+.typing i:nth-child(3) { animation-delay: 0.3s; }
+
+/* 설정은 평소엔 접어 둠 */
+.st-settings {
+  flex: none;
+  border-top: 1px solid #e3e7f1;
+  padding-top: 6px;
+  font-size: 12px;
+}
+.st-settings > summary {
+  color: #6a7590;
+  cursor: pointer;
+  user-select: none;
+}
+.st-settings[open] {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.st-settings > * + * {
+  margin-top: 6px;
 }
 
 .st-check {
@@ -161,40 +271,73 @@ body {
   font-size: 12px;
 }
 
+/* 입력창: 둥근 상자 하나. 위 글 입력, 아래 줄에 마이크 · 중단 · 보내기 */
 .st-say {
-  position: fixed;
-  left: 50%;
-  bottom: 12px;
-  z-index: 20;
+  position: relative;
+  flex: none;
   display: flex;
+  flex-direction: column;
   gap: 6px;
-  width: min(720px, calc(100% - 32px));
-  transform: translateX(-50%);
+  padding: 8px 10px;
+  border: 1px solid #cfd6e8;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.08);
+}
+.st-say:focus-within {
+  border-color: #2f5fd0;
 }
 
 .st-say textarea {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
+  min-height: 24px;
+  max-height: 160px;
+  box-sizing: border-box;
   resize: none;
-  padding: 10px 12px;
+  padding: 2px 2px;
   border: 0;
-  border-radius: 10px;
-  background: rgb(255 255 255 / 0.92);
+  outline: 0;
+  background: transparent;
+  color: #1d2b45;
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
-.st-say button {
-  padding: 0 14px;
+.st-say-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.st-say-bar .st-send,
+.st-say-bar .st-stop {
+  flex: none;
+  height: 32px;
   border: 0;
-  border-radius: 10px;
-  background: #2f5fd0;
-  color: #fff;
+  border-radius: 999px;
   font: inherit;
   cursor: pointer;
 }
-.st-say button.ghost {
-  background: rgb(20 32 58 / 0.8);
+.st-say-bar .st-send {
+  width: 32px;
+  background: #1d2b45;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+}
+.st-say-bar .st-send:hover {
+  background: #2f5fd0;
+}
+.st-say-bar .st-stop {
+  padding: 0 12px;
+  background: #fbe7e5;
+  color: #b3261e;
+  font-size: 12px;
+  font-weight: 600;
+}
+.st-say-bar .st-stop[hidden] {
+  display: none;
 }
 
 /* 음성 입력 (voice.tsx). 버튼 줄은 입력줄에 (라벨 길이만큼 넓어짐), 설정·안내는 그 위로 떠서 쌓임 */
@@ -215,10 +358,13 @@ body {
   gap: 6px;
 }
 .st-say .st-mic .mic > .row button {
-  height: 42px;
-  padding: 0 12px;
-  background: rgb(255 255 255 / 0.92);
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #dde2ef;
+  border-radius: 999px;
+  background: #f4f6fb;
   color: #1d2b45;
+  font-size: 12px;
 }
 .st-say .st-mic button.mic-btn {
   min-width: 56px;
@@ -263,6 +409,11 @@ body {
 }
 .st-mic .mic-settings input[type='range'] {
   flex: 1;
+}
+.st-say .st-mic button {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
 }
 .st-say .st-mic button:disabled {
   opacity: 0.6;
@@ -314,10 +465,20 @@ body {
   font-size: 12px;
 }
 
-/* 패널 숨기기 버튼(H)은 입력창과 안 겹치게 위로 */
+/* 패널 숨기기 버튼(H): 패널이 열려 있으면 패널 왼쪽 가장자리 옆, 닫혀 있으면 오른쪽 위 */
+body:not(.chat-open) .panel-toggle {
+  right: 12px;
+}
+@media (max-width: 700px) {
+  .panel-toggle,
+  body:not(.chat-open) .panel-toggle {
+    right: 12px;
+    top: 10px;
+  }
+}
 .panel-toggle {
   position: fixed;
-  right: 12px;
+  right: calc(var(--chat-w) + 12px);
   top: 12px;
   z-index: 20;
   padding: 6px 10px;
@@ -329,9 +490,19 @@ body {
   cursor: pointer;
 }
 
-@media (max-width: 600px) {
-  .st-log {
-    max-height: 25vh;
+/* 좁은 화면: 대화 패널이 화면을 덮음 (숨기기 버튼으로 캐릭터만 보기) */
+@media (max-width: 700px) {
+  :root {
+    --chat-w: 100vw;
+  }
+  body.chat-open #stage {
+    right: 0;
+  }
+  .st-chat {
+    padding-top: 52px;
+  }
+  .st-chat {
+    background: rgb(255 255 255 / 0.98);
   }
 }
 
@@ -349,7 +520,7 @@ body {
 .st-echo {
   position: fixed;
   right: 12px;
-  bottom: calc(64px + env(safe-area-inset-bottom));
+  bottom: calc(24px + env(safe-area-inset-bottom));
   z-index: 15;
   max-width: min(260px, calc(100% - 24px));
   max-height: 4.4em;
@@ -367,6 +538,7 @@ body {
   transition: opacity 0.25s, transform 0.25s;
 }
 
+body.chat-open .st-echo { display: none; }
 .st-echo.show {
   opacity: 1;
   transform: none;
