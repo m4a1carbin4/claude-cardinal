@@ -16,7 +16,7 @@
   </head>
   <body>
     <div id="stage"></div>
-    <!-- 오른쪽 대화 패널: 히스토리 + 입력을 한 칸에 (ChatGPT 식). 위: 상태·관리자 선택, 가운데: 대화, 아래: 설정(접힘)·입력 -->
+    <!-- 오른쪽 대화 패널 (ChatGPT 식): 위 상태·관리자 선택, 가운데 대화, 아래 설정(접힘). 오른쪽 위 버튼(H)으로 접고 열기, 좁은 화면은 처음에 접힘 -->
     <aside id="panel" class="st-chat" aria-label="관리자 대화">
       <div class="st-head">
         <span id="status-dot" class="dot off"></span>
@@ -48,16 +48,17 @@
           <input id="sound" type="checkbox" /> 알림음 (답 필요 · 긴 작업 끝)
         </label>
       </details>
-      <form id="say" class="st-say">
-        <textarea id="say-text" rows="1" placeholder="관리자에게 메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
-        <div class="st-say-bar">
-          <div id="mic" class="st-mic"></div>
-          <span class="st-spacer"></span>
-          <button id="stop" type="button" class="st-stop" hidden title="말풍선 멈추고 관리자 턴 중단">■ 중단</button>
-          <button type="submit" class="st-send" title="보내기 (Enter)" aria-label="보내기">↑</button>
-        </div>
-      </form>
     </aside>
+    <!-- 입력창: 패널과 상관없이 늘 캐릭터 무대 아래에 떠 있음 (마이크 · 중단 · 보내기) -->
+    <form id="say" class="st-say">
+      <textarea id="say-text" rows="1" placeholder="관리자에게 메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+      <div class="st-say-bar">
+        <div id="mic" class="st-mic"></div>
+        <span class="st-spacer"></span>
+        <button id="stop" type="button" class="st-stop" hidden title="말풍선 멈추고 관리자 턴 중단">■ 중단</button>
+        <button type="submit" class="st-send" title="보내기 (Enter)" aria-label="보내기">↑</button>
+      </div>
+    </form>
     <div id="echo" class="st-echo" aria-live="polite"></div>
     <script type="module" src="/src/stage-page/main.ts"></script>
   </body>

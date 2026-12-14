@@ -124,9 +124,21 @@ soundBox.addEventListener('change', () => {
 const chat = createChat(log);
 const note = (who: 'me' | 'admin' | 'sys' | 'failover', text: string, agent?: string) => chat.add(who, text, agent);
 
-// 대화 패널이 열려 있으면 캐릭터 무대를 왼쪽으로 줄임 (body.chat-open, stage.css)
-// 안에 박힌 칸(iframe)이 좁으면 처음엔 닫아서 캐릭터를 먼저 보여줌
-document.body.classList.toggle('chat-open', window.innerWidth > 700);
+// 대화 패널: 넓은 화면은 처음부터 열고(캐릭터 무대가 왼쪽으로 줄어듦), 좁은 화면(모바일·좁은 창·타일 칸)은
+// 접어서 캐릭터를 먼저 보여 줌. 오른쪽 위 버튼(H)으로 접고 열기 (body.chat-open, stage.css)
+const narrow = window.matchMedia('(max-width: 700px)');
+const panelToggle = mountPanelToggle([$('panel')], (visible) => document.body.classList.toggle('chat-open', visible), {
+  visible: !narrow.matches,
+  label: (v) => (v ? '✕ 대화 닫기' : '☰ 대화'),
+  title: (v) => (v ? '대화 패널 접기 (H)' : '대화 패널 열기 (H)'),
+});
+// 폭이 좁은 쪽 ↔ 넓은 쪽으로 넘어가면 그쪽 기본값으로 (창 크기 조절, 기기 회전)
+narrow.addEventListener('change', () => panelToggle.set(!narrow.matches));
+
+// 입력창 높이(--say-h): 말풍선·내 말 표시·좁은 화면에서 열린 패널이 입력창을 피해 그 위에 오게
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--say-h', `${Math.ceil(form.getBoundingClientRect().height)}px`);
+}).observe(form);
 
 // 입력칸 높이: 글 길이에 따라 늘어나고 최대 160px
 function fitInput() {
@@ -148,8 +160,6 @@ function setStatus(kind: 'ok' | 'busy' | 'off' | 'warn', text: string) {
   statusDot.className = `dot ${kind}`;
   statusText.textContent = text;
 }
-
-mountPanelToggle([$('panel')], (visible) => document.body.classList.toggle('chat-open', visible));
 
 // ---- 음성 (ZONOS3-Mini 스트리밍 TTS, docs/stage.md "목소리") ----
 const tts = new TtsManager();

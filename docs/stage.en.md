@@ -2,7 +2,7 @@
 
 [한국어](stage.md) · Related: [admin session](admin-session.en.md), [SDK mode](sdk-mode.en.md)
 
-The `/stage` page. A character (Arona) and a background fill the screen, and what you type in the chat panel's input box on the right **goes straight to the admin session**. The admin's replies come out as the character's speech bubbles, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
+The `/stage` page. A character (Arona) and a background fill the screen, and what you type in the input box under the character **goes straight to the admin session**. The admin's replies come out as the character's speech bubbles, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
 
 The `스테이지` chip at the top of the main UI opens it in a new tab (shown only when there is an admin session).
 
@@ -34,12 +34,16 @@ Without them the page shows "캐릭터를 못 불러옴" (couldn't load the char
 4. Only replies (`AssistantMessage` text) to stage turns are spoken. Replies to work from elsewhere (web chat tab, channels, MCP) only go to the log on the left. Turn on `다른 곳 대화도 읽기` (read other conversations too) to speak those as well
 5. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
 
-**Right-hand chat panel** (ChatGPT style): status and the `Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` switch (the codex admin, Codex CLI, has no Spine asset of its own: it reuses the Arona model with a different name and lines) → conversation → a collapsed `설정 · 목소리` (settings · voice) section → the input box, all in one column.
+**Input box**: always floats at the bottom centre of the stage, so you can type and send without opening the panel (phones too). Its bottom row has 🎤 voice input, `■ 중단` (stop, only while the admin is busy) and `↑` send; `Enter` sends, `Shift+Enter` adds a line. The box grows with the text up to 160 px, and the speech bubble and the sent-message echo sit just above it.
+
+**Right-hand chat panel** (ChatGPT style): status and the `Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` switch (the codex admin, Codex CLI, has no Spine asset of its own: it reuses the Arona model with a different name and lines) → conversation → a collapsed `설정 · 목소리` (settings · voice) section, all in one column. The top-right `☰ 대화` / `✕ 대화 닫기` button (or `H`) collapses and opens it.
 
 - Your messages are rounded bubbles on the right; admin replies are plain text on the left under the agent's name (code blocks, `inline code` and **bold** are formatted; the name line is skipped when the same agent keeps talking). Failovers, waiting-for-answer and failures are small centered notes.
-- Three dots while the admin works. The input box's bottom row has 🎤, `■ 중단` (only while the admin is busy) and `↑` send. The box grows with the text up to 160 px. The list follows new messages only when you are near the bottom.
+- Three dots while the admin works. The list follows new messages only when you are near the bottom.
 - Only the last 200 lines stay in the DOM. On connect the page first fills in the last 12 turns the server sends.
-- While the panel is open the stage shrinks to make room (34vw, 320–440 px). At 700 px or narrower (phones, narrow panes) the panel covers the screen and `H` / the button shows just the character. Embedded in a Cardinal tile pane, a narrow page starts with the panel closed.
+- Wide screens (over 700 px): open from the start; while open, the stage (and the input box) shrink to the left to make room (34vw, 320–440 px).
+- Narrow screens (700 px or less: phones, narrow windows, Cardinal tile panes): **collapsed at first**, so you see just the character and the input box. Opened, the panel covers the screen but leaves the input box visible at the bottom, so you can keep typing while reading.
+- Resizing the window or rotating the phone across 700 px switches to that side's default (open when wide, collapsed when narrow).
 
 Also:
 
@@ -47,7 +51,7 @@ Also:
 - `중단` (stop): stops the bubbles and interrupts the admin's turn
 - If the admin asks a question (permission / AskUserQuestion), the log says so. Answer it in the main UI's chat tab
 - Touching the character (head pats, tapping the halo or body) reacts only on the page and is not sent to the admin (saves tokens)
-- `H` or the top-right button hides the chat panel (while hidden, what you sent shows briefly at the bottom right)
+- `H` or the top-right button collapses / opens the chat panel (while collapsed, what you sent shows briefly above the input box, on the right)
 - From devtools: `stage.agent.play({ text, emotion })`, `renderer.setExpression('05')`
 
 ## Voice input
@@ -146,7 +150,7 @@ In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (o
 
 ## Echo of what you sent
 
-What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in a small box at the bottom right (while the chat panel is hidden), so you can see that speech was transcribed correctly.
+What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in a small box above the input box, on the right (while the chat panel is collapsed), so you can see that speech was transcribed correctly.
 
 ## Files
 
@@ -173,3 +177,4 @@ SDK server on a scratch home and port 7889, assets linked to BA-REA:
 - Voice input: fed a 2.9 s Korean clip made with `say` instead of the mic → with send-on-recognition off the text landed in the input box, with it on it went straight to the admin and the reply came out as bubbles
 - Listening modes: fed two sentences the same way (1.6 s gap) → hands-free cut them into two utterances (each 0.8 s after it ended) and sent them separately, nothing was picked up in the silence after. Push-to-talk (`Space` held 4.2 s) sent only the first sentence. Button with send-on-recognition off put the text in the input box. `M` is ignored while typing. Not yet tried with a real mic or a noisy room
 - Wake word: fed no-name sentence → name alone → no-name request → the first was dropped ("이름을 안 불러서 안 보냄"), the name alone made Arona answer "네, 선생님! 말씀하세요.", the following "지금 몇 시인지 알려줘" was sent without the name and the reply came out as bubbles. 8 s after the reply ended it went back to `💤 대기`. Name matching checked separately on 13 sentences ("아론아 …", "아로나야 …", "헤이 아로나, …", "아 로나 …" accepted; "아니야 …", "아라 …", "Corona …" rejected)
+- Panel and input box by width (fake admin server for `/api/health` and `/ws/stage` + the built page, in Chrome): a wide window (1368 px) starts with the panel open and the input box centred on the narrowed stage; `✕ 대화 닫기` collapses it and the stage and input box fill the screen. A narrow window (500 px) starts collapsed; typing without the panel and pressing `Enter` sent the message, the reply came out as bubbles and the sent text showed above the input box. `☰ 대화` opens the panel over the screen with the input box still at the bottom, and messages sent there land in the list. Widening again opens the panel by itself. Not yet tried on a real phone (touch, on-screen keyboard)
