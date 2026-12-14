@@ -17,9 +17,9 @@ body {
   --chat-w: clamp(320px, 34vw, 440px);
 }
 
-/* 말풍선은 이제 아래 입력창이 없으니 바닥 가까이 */
+/* 말풍선은 아래 입력창(--say-h, main.ts 가 잼) 바로 위 */
 .ba-dialogue {
-  bottom: 24px;
+  bottom: calc(var(--say-h, 64px) + 24px + env(safe-area-inset-bottom));
 }
 
 body.chat-open #stage {
@@ -271,18 +271,28 @@ body.chat-open #stage {
   font-size: 12px;
 }
 
-/* 입력창: 둥근 상자 하나. 위 글 입력, 아래 줄에 마이크 · 중단 · 보내기 */
+/* 입력창: 캐릭터 무대 아래 가운데에 늘 떠 있는 둥근 상자 하나 (패널을 안 열어도 바로 입력).
+   위 글 입력, 아래 줄에 마이크 · 중단 · 보내기. 넓은 화면에서 패널이 열리면 줄어든 무대 가운데로 */
 .st-say {
-  position: relative;
-  flex: none;
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 11;
+  max-width: 720px;
+  margin: 0 auto;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
   border: 1px solid #cfd6e8;
   border-radius: 18px;
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.08);
+  background: rgb(255 255 255 / 0.96);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.25);
+}
+body.chat-open .st-say {
+  right: calc(var(--chat-w) + 12px);
 }
 .st-say:focus-within {
   border-color: #2f5fd0;
@@ -465,16 +475,9 @@ body.chat-open #stage {
   font-size: 12px;
 }
 
-/* 패널 숨기기 버튼(H): 패널이 열려 있으면 패널 왼쪽 가장자리 옆, 닫혀 있으면 오른쪽 위 */
+/* 대화 패널 접기/열기 버튼(H): 넓은 화면에서 열려 있으면 패널 왼쪽 가장자리 옆, 닫혀 있거나 좁은 화면이면 오른쪽 위 */
 body:not(.chat-open) .panel-toggle {
   right: 12px;
-}
-@media (max-width: 700px) {
-  .panel-toggle,
-  body:not(.chat-open) .panel-toggle {
-    right: 12px;
-    top: 10px;
-  }
 }
 .panel-toggle {
   position: fixed;
@@ -489,8 +492,16 @@ body:not(.chat-open) .panel-toggle {
   font: inherit;
   cursor: pointer;
 }
+/* 좁은 화면은 늘 오른쪽 위 (위 기본 규칙보다 뒤에 있어야 이김) */
+@media (max-width: 700px) {
+  .panel-toggle,
+  body:not(.chat-open) .panel-toggle {
+    right: 12px;
+    top: 10px;
+  }
+}
 
-/* 좁은 화면: 대화 패널이 화면을 덮음 (숨기기 버튼으로 캐릭터만 보기) */
+/* 좁은 화면: 대화 패널은 처음엔 접혀 있고(main.ts), 열면 화면을 덮음 (입력창은 늘 아래에) */
 @media (max-width: 700px) {
   :root {
     --chat-w: 100vw;
@@ -498,11 +509,19 @@ body:not(.chat-open) .panel-toggle {
   body.chat-open #stage {
     right: 0;
   }
+  /* 열린 패널은 화면을 덮되, 아래 입력창은 그대로 보이게 그만큼 비워 둠 */
   .st-chat {
     padding-top: 52px;
-  }
-  .st-chat {
+    padding-bottom: calc(var(--say-h, 64px) + 24px + env(safe-area-inset-bottom));
     background: rgb(255 255 255 / 0.98);
+  }
+  body.chat-open .st-say {
+    right: 8px;
+  }
+  .st-say {
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
   }
 }
 
@@ -516,11 +535,11 @@ body:not(.chat-open) .panel-toggle {
   font: inherit;
 }
 
-/* 내가 보낸 말: 오른쪽 아래 작은 칸 (입력창 바로 위). 잠깐 떴다가 사라짐 */
+/* 내가 보낸 말: 오른쪽 아래 작은 칸 (입력창 위). 패널이 닫혀 있을 때만 잠깐 떴다가 사라짐 */
 .st-echo {
   position: fixed;
   right: 12px;
-  bottom: calc(24px + env(safe-area-inset-bottom));
+  bottom: calc(var(--say-h, 64px) + 20px + env(safe-area-inset-bottom));
   z-index: 15;
   max-width: min(260px, calc(100% - 24px));
   max-height: 4.4em;
