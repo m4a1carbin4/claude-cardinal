@@ -104,7 +104,7 @@ An external channel (Discord, Slack, local) event arrives as a single `[cardinal
 | `channel_read(limit?, thread?)` | ✓ | ✓ | messages I sent or received (oldest first), plus delivery results for the ones I sent |
 | `drive_list` `drive_read` `drive_write` `drive_move` `drive_delete` | ✓ | ✓ | work with webdrive files (list, read/write text, move, delete). A path without `/` is relative to my session folder → [webdrive](drive.en.md) |
 | `drive_upload(src, path?, keep_source?)` / `drive_load(path, dest?)` | ✓ | ✓ | move local → drive / copy drive → local |
-| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | create a worker. cwd, backend and agent (claude/agy, tmux-to-tmux only) default to the caller's. Records the parent |
+| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | create a worker. cwd, backend and agent (claude/agy/codex, tmux-to-tmux only) default to the caller's. Records the parent |
 | `session_send(name, text, wait=true, timeout_s?, now?, attachments?)` | ✓* | ✓ | send an instruction (queued after the current work). `attachments`: drive files to hand over |
 | `session_wait(name, timeout_s?)` | ✓* | ✓ | wait for the current work to finish, then report. Returns right away on a question/permission wait |
 | `session_report(name)` | ✓* | ✓ | alive?, working/done/interrupted, last human turn in full, pending questions (SDK) |
@@ -146,6 +146,10 @@ When the server creates a session from a master tool, it passes the parent to th
 ### agy sessions (`cardinal new --agent agy`)
 
 Antigravity CLI can't take a per-session MCP config. Instead, the Cardinal plugin (`~/.gemini/config/plugins/cardinal/`) registers a stdio bridge (`src/agy-mcp.ts`) as the `cardinal` server. The bridge forwards requests to the same HTTP endpoint with the same headers, built from `CARDINAL_MCP_URL`/`CARDINAL_INSTANCE`/`CARDINAL_MCP_KEY` in the tmux env. Permission comes from `mcp(cardinal_cardinal/*)` in `--settings` `permissions.allow`. The server is stateless, so nothing needs reattaching after a server restart (`mcp-reconnect` succeeds immediately). Details in [session-system.en.md](session-system.en.md#antigravity-sessions-agy).
+
+### codex sessions (`cardinal new --agent codex`)
+
+Codex CLI speaks Streamable HTTP MCP natively, so no bridge is needed. At launch the URL is given with `-c mcp_servers.cardinal.url=…`, and the `X-Cardinal-Instance`/`X-Cardinal-Key` headers are read from tmux environment variables through `env_http_headers` (the key never shows in the command line). Tool names are the same `mcp__cardinal__*` as claude's, with `tool_timeout_sec=3700` and `default_tools_approval_mode="approve"`. See [session-system.en.md](session-system.en.md#codex-sessions-codex).
 
 ### SDK sessions
 

@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   backend           TEXT NOT NULL DEFAULT 'tmux', -- tmux (CLI + Claude Code TUI) | sdk (서버 안 Claude Agent SDK)
   sdk_options       TEXT,                      -- sdk 세션 설정 (JSON). restart 할 때 그대로 다시 씀
   mcp               INTEGER NOT NULL DEFAULT 0, -- 카디널 MCP 에 붙어 있음 (sdk 는 항상, tmux 는 서버가 떠 있을 때 만든 것)
-  agent             TEXT NOT NULL DEFAULT 'claude', -- tmux 세션 안 에이전트 CLI: claude (Claude Code) | agy (Antigravity CLI). sdk 는 claude
+  agent             TEXT NOT NULL DEFAULT 'claude', -- tmux 세션 안 에이전트 CLI: claude (Claude Code) | agy (Antigravity CLI) | codex (OpenAI Codex CLI). sdk 는 claude
   admin             INTEGER NOT NULL DEFAULT 0, -- 관리자 세션 (tmux 이중화 관리자 또는 SDK 관리자)
   updated_at        TEXT NOT NULL
 );

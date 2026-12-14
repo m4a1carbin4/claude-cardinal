@@ -56,8 +56,8 @@ export interface SdkOptions {
   chrome: boolean | null; // Claude in Chrome. null: 전역 설정(~/.claude.json) 따름
 }
 
-// claude = Claude Code, agy = Antigravity CLI (tmux 세션만)
-export type Agent = 'claude' | 'agy';
+// claude = Claude Code, agy = Antigravity CLI, codex = OpenAI Codex CLI (tmux 세션만)
+export type Agent = 'claude' | 'agy' | 'codex';
 
 export interface Session {
   id: string; // 세션 고유 키 (instanceId)
@@ -260,7 +260,7 @@ export interface BusMessage {
 
 export interface AdminAgentInfo {
   name: string;
-  agent: 'claude' | 'agy';
+  agent: Agent;
   alive: boolean;
   state: State;
   tool?: string | null;
@@ -277,13 +277,13 @@ export interface Health {
     name: string;
     base?: string;
     backend?: 'tmux' | 'sdk';
-    active?: 'claude' | 'agy';
-    last_used?: 'claude' | 'agy';
+    active?: Agent;
+    last_used?: Agent;
     state: State;
     alive: boolean;
     any_alive?: boolean;
-    agents?: Record<'claude' | 'agy', AdminAgentInfo>;
-  } | null; // 관리자 세션 (기본: tmux claude+agy 이중화)
+    agents?: Record<Agent, AdminAgentInfo>;
+  } | null; // 관리자 세션 (기본: tmux claude+agy+codex 다중화)
   ide_host?: string | null; // 'VS Code 로 열기' 기본 SSH 대상 (CARDINAL_IDE_HOST)
 }
 

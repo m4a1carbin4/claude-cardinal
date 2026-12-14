@@ -8,6 +8,7 @@
 
 import asyncio
 import json
+import os
 import logging
 import re
 import time
@@ -71,6 +72,21 @@ def interrupted_at(path: str | None) -> str | None:
             raw = f.read().decode("utf-8", "replace")
     except OSError:
         return None
+    # Codex 롤아웃: 마지막 턴이 turn_aborted 로 끝났으면 중단 (CLI src/codex.ts interruptedAtTail 과 같음)
+    if os.path.basename(path).startswith("rollout-"):
+        for line in reversed(raw.split("\n")):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("type") != "event_msg":
+                continue
+            t = (rec.get("payload") or {}).get("type")
+            if t == "turn_aborted":
+                return rec.get("timestamp")
+            if t in ("task_started", "task_complete"):
+                return None
+        return None
     has_origin = '"origin":{"kind"' in raw
     for line in reversed(raw.split("\n")):
         try:
@@ -104,7 +120,10 @@ async def _tmux_out(*args: str) -> str | None:
     return out.decode("utf-8", "replace") if proc.returncode == 0 else None
 
 
-async def footer_shows_busy(tmux_name: str) -> bool | None:
+_CODEX_BUSY_HINT = re.compile(r"esc to interrupt", re.I)
+
+
+async def footer_shows_busy(tmux_name: str, agent: str = "claude") -> bool | None:
     """작업 중 안내가 보이면 True, 안 보이면 False, 판정 불가(좁은 창 등)면 None"""
     width = await _tmux_out("display-message", "-p", "-t", f"={tmux_name}:", "#{pane_width}")
     if not width or int(width.strip() or 0) < _SCREEN_MIN_WIDTH:
@@ -112,6 +131,9 @@ async def footer_shows_busy(tmux_name: str) -> bool | None:
     screen = await _tmux_out("capture-pane", "-p", "-t", f"={tmux_name}:")
     if screen is None:
         return None
+    if agent == "codex":
+        # codex 는 "Working (10s • esc to interrupt)" 줄이 입력창 위에 있어서 아래쪽 여러 줄에서 찾음
+        return bool(_CODEX_BUSY_HINT.search("\n".join([l for l in screen.split("\n") if l.strip()][-12:])))
     tail = [l for l in screen.split("\n") if l.strip()][-3:]
     return bool(_BUSY_HINT.search("\n".join(tail)))
 
@@ -145,6 +167,34 @@ async def agy_screen(tmux_name: str, state: dict | None) -> dict | None:
         return {**state, "state": "waiting", "event": "Dialog",
                 "detail": f"승인 대기: {m.group(1).strip()[:200]}" if m else "선택 대기 (화면 확인)"}
     if not is_open and st == "waiting" and state.get("event") == "Dialog":
+        return {**state, "state": "busy", "event": "DialogClosed", "detail": None}
+    return state
+
+
+# ---- Codex CLI 세션 화면 판정 (CLI src/session.ts agyStarting / codexDialog 와 같은 규칙) ----
+# codex 도 SessionStart 훅이 첫 입력 때 한 번이라 뜰 때는 화면으로 봄. 승인 대기는 PermissionRequest 훅(hook.ts)이 waiting 으로 적고,
+# 선택창이 사라졌으면(승인/거부) busy 로 되돌림
+_CODEX_READY = re.compile(r"\? for shortcuts")
+_CODEX_TRUST = re.compile(r"Trust this folder\?")
+_CODEX_DIALOG = re.compile(r"Press enter to confirm or esc to cancel", re.I)
+
+
+async def codex_screen(tmux_name: str, state: dict | None) -> dict | None:
+    st = (state or {}).get("state", "starting")
+    if st not in ("starting", "waiting"):
+        return state
+    screen = await _tmux_out("capture-pane", "-p", "-t", f"={tmux_name}:")
+    if screen is None:
+        return state
+    tail = [l for l in screen.split("\n") if l.strip()]
+    if st == "starting":
+        if _CODEX_TRUST.search(screen):
+            return {**(state or {}), "state": "starting", "detail": "신뢰 다이얼로그 대기 (cardinal keys <이름> Enter)"}
+        if _CODEX_READY.search("\n".join(tail[-4:])):
+            return {**(state or {}), "state": "idle", "event": "Ready"}
+        return state
+    if state.get("event") == "PermissionRequest" and time.time() - _ts(state["at"]) > 1 \
+            and not _CODEX_DIALOG.search("\n".join(tail[-12:])):
         return {**state, "state": "busy", "event": "DialogClosed", "detail": None}
     return state
 
@@ -234,7 +284,9 @@ class Ingestor:
                 if is_alive:
                     if meta.get("agent") == "agy":
                         state = await agy_screen(meta["tmux"], state)
-                    state = await self._screen_interrupt(sid, meta["tmux"], state)
+                    elif meta.get("agent") == "codex":
+                        state = await codex_screen(meta["tmux"], state)
+                    state = await self._screen_interrupt(sid, meta["tmux"], state, meta.get("agent") or "claude")
                 self.db.upsert_session(meta, state, is_alive)
                 self._tail_events(sid, hdir / "events.jsonl")
 
@@ -252,12 +304,12 @@ class Ingestor:
                 self._last_snapshot = snapshot
                 self.on_change()
 
-    async def _screen_interrupt(self, sid: str, tmux_name: str, state: dict | None) -> dict | None:
+    async def _screen_interrupt(self, sid: str, tmux_name: str, state: dict | None, agent: str = "claude") -> dict | None:
         """busy 가 3초 넘게 그대로인데 화면에 작업 중 안내가 두 번 연속 없으면 응답 전 Esc 중단 (DB만 보정)"""
         if not state or state.get("state") != "busy" or not state.get("at"):
             self._no_hint.pop(sid, None)
             return state
-        if time.time() - _ts(state["at"]) < _SCREEN_MIN_AGE_S or await footer_shows_busy(tmux_name) is not False:
+        if time.time() - _ts(state["at"]) < _SCREEN_MIN_AGE_S or await footer_shows_busy(tmux_name, agent) is not False:
             self._no_hint.pop(sid, None)
             return state
         prev = self._no_hint.get(sid)

@@ -2,7 +2,7 @@
 
 [English](session-system.en.md)
 
-카디널 본체 들어가기 전 바닥 공사. Claude Code 세션 하나 = tmux 세션 하나 (`--agent agy` 면 Antigravity CLI, [아래](#antigravity-세션-agy)), 그걸 CLI/웹소켓/다른 claude 세션에서 만지는 구조.
+카디널 본체 들어가기 전 바닥 공사. Claude Code 세션 하나 = tmux 세션 하나 (`--agent agy` 면 Antigravity CLI, [아래](#antigravity-세션-agy), `--agent codex` 면 OpenAI Codex CLI, [아래](#codex-세션-codex)), 그걸 CLI/웹소켓/다른 claude 세션에서 만지는 구조.
 
 ## 한눈에
 
@@ -34,10 +34,11 @@ CLI는 서버 없이 tmux랑 파일만 직접 만짐. 서버(`server/`, Python)�
 | `src/store.ts` | 세션 기록 파일 읽기/쓰기 |
 | `src/hook.ts` | Claude Code 훅. 이벤트 받아서 상태 갱신 |
 | `src/session.ts` | 생성, 상태 조회, send/keys/wait, report, kill |
-| `src/transcript.ts` | 트랜스크립트(jsonl)를 턴 단위로 파싱 (agy 파일이면 `agy.ts` 로) |
+| `src/transcript.ts` | 트랜스크립트(jsonl)를 턴 단위로 파싱 (agy 파일이면 `agy.ts`, codex 롤아웃이면 `codex.ts` 로) |
 | `src/agy.ts` | [Antigravity 세션](#antigravity-세션-agy): 카디널 플러그인, `--settings`, 화면 판정, 트랜스크립트 파서 |
 | `src/agy-hook.ts` | agy 훅 (플러그인이 부름). 이벤트 받아서 상태 갱신, 첫 입력 때 카디널 안내 넣기 |
 | `src/agy-mcp.ts` | agy 용 카디널 MCP 다리 (stdio ⇄ 서버 Streamable HTTP) |
+| `src/codex.ts` | [Codex 세션](#codex-세션-codex): `-c` 오버라이드(훅·MCP·안내·신뢰), 화면 판정, 롤아웃 파서 (훅은 `hook.ts` 재사용) |
 | `src/reply.ts` | `cardinal reply` (채널 이벤트에 답장, 서버로 전송) |
 | `src/cli.ts` | `cardinal` 명령 |
 | `bin/cardinal` | CLI 래퍼 스크립트 |
@@ -361,10 +362,80 @@ agy 는 MCP 도 설정 파일(전역/프로젝트/플러그인)에서만 읽고 
 - 카디널 MCP 서버 쪽 `instructions` 를 agy 가 쓰는지는 미확인 (안내는 SessionStart 시스템 메시지로 따로 넣음).
 - 테스트할 때 쓴 대화들은 agy `/resume` 목록에 남음 (`agy conversations` 로 정리).
 
+## Codex 세션 (codex)
+
+`cardinal new <이름> --agent codex` 하면 tmux 안에 Claude Code 대신 **OpenAI Codex CLI(`codex`)** 를 띄움. 서버·웹 UI·MCP `session_new` 도 `agent: codex` 를 받음 (backend 는 tmux 만). 확인한 버전: codex-cli 0.160 ~ 0.177 (로그인 `codex login` 은 미리 돼 있어야 함). 코드는 `src/codex.ts` 하나 + `hook.ts`(claude 와 같은 훅 스크립트 재사용).
+
+```
+cardinal new c1 --agent codex --trust --prompt "..." --wait   # -- 뒤는 codex 인자 (예: -- --model gpt-5 --sandbox workspace-write)
+cardinal send c1 "..." --wait / report / last / keys / screen / kill / revive   # claude 세션과 같음
+```
+
+agy 와 달리 **사용자 전역 설정·플러그인 파일을 하나도 안 건드림**. codex 는 `-c key=value`(TOML) 오버라이드를 그 프로세스에만 적용하니까 훅·MCP·안내·신뢰를 전부 명령줄로 넘김 (실측):
+
+```
+tmux … "exec env CARDINAL_SESSION=… CARDINAL_INSTANCE=… CARDINAL_ROLE=… CARDINAL_HOME=… PATH=… \
+   [CARDINAL_MCP_KEY=<HMAC>] \
+   codex --dangerously-bypass-hook-trust -c check_for_update_on_startup=false \
+     -c 'hooks.<이벤트>=[{hooks=[{type="command",command="node hook.js <훅 폴더>",timeout=10}]}]' …(이벤트 7개) \
+     [-c 'projects={"<작업 폴더>"={trust_level="trusted"}}'] -c 'developer_instructions="<카디널 안내>"' \
+     [-c 'mcp_servers.cardinal.url="<서버>/mcp/<레벨>"' -c 'mcp_servers.cardinal.env_http_headers={…}' …] \
+     --ask-for-approval on-request [codex 인자… (서버는 --add-dir=<드라이브>)] [resume <세션 ID>] ['<첫 지시>']"
+```
+
+- 작업 폴더는 tmux `-c`. 첫 지시(`--prompt`)는 위치 인자로 줌.
+- **훅**: `hooks.<이벤트>` 오버라이드 + `--dangerously-bypass-hook-trust`. 비관리 훅은 원래 `/hooks` 에서 사람이 신뢰해야 돌지만 이 플래그가 **그 프로세스에만** 건너뜀. 훅 입력 JSON 이 claude 와 같은 snake_case(`session_id`, `transcript_path`, `hook_event_name`, `prompt`, `tool_name`, …)라 **`hook.ts` 를 그대로** 씀. 쓰는 이벤트: `SessionStart` `UserPromptSubmit` `PreToolUse` `PermissionRequest` `PostToolUse` `Stop` `Interrupt`.
+- **MCP**: codex 는 Streamable HTTP MCP 를 직접 지원해서 agy 같은 stdio 다리가 필요 없음. 헤더 값은 `env_http_headers` 로 환경변수(`CARDINAL_INSTANCE`, `CARDINAL_MCP_KEY`)에서 읽게 해서 키가 명령줄(`ps`)에 안 보임. `tool_timeout_sec=3700`(오래 기다리는 도구), `default_tools_approval_mode="approve"`(카디널 도구는 승인 안 물음). **도구 이름이 claude 와 같은 `mcp__cardinal__*`** 라서 역할 프롬프트의 도구 이름을 안 바꿈. stateless 라 서버가 다시 떠도 다음 호출부터 그냥 됨 (`mcp-reconnect` 은 codex 세션에선 바로 성공).
+- **안내(시스템 프롬프트)**: `developer_instructions` (claude 의 `--append-system-prompt` 대신). 역할 프롬프트에서 `tmux-Claude Code 세션` → `tmux-Codex CLI(codex) 세션`, `Bash 로` → `셸 명령으로` 로만 고침.
+- **신뢰**: `--trust`(와 revive)면 `projects={"<폴더>"={trust_level="trusted"}}` 로 이 프로세스에만 신뢰 → 다이얼로그 안 뜸, `config.toml` 에도 안 남음. 점이 든 경로(`~/.cardinal/…`)는 `-c projects."<경로>".trust_level=…` 로 주면 점 경로 파서가 따옴표를 무시하고 쪼개서 에러라 **인라인 테이블**로 줌 (실측). `--trust` 없이 처음 쓰는 폴더면 `Trust this folder?` 선택창(기본 `1. Trust and continue`)이 떠서 `trustPrompt` 로 알리고 `cardinal keys <이름> Enter` 로 넘김.
+- **업데이트 안내 끄기**: `-c check_for_update_on_startup=false`. 안 끄면 뜰 때 `Update now` 선택창이 뜨는데 기본이 설치 실행이라 Enter 가 codex 를 업데이트해버림 (실측).
+- **승인 정책**: 사용자 인자에 `-a/--ask-for-approval`/`--dangerously-bypass-approvals-and-sandbox`/`--approve-for-me` 가 없으면 `--ask-for-approval on-request` 를 넣음. 안 정하면 환경에 따라 `granular`(샌드박스 밖 작업 자동 거부)로 뜬 적이 있음 (실측).
+
+### 상태 (훅 → state, 실측)
+
+- **`SessionStart` 는 뜰 때가 아니라 첫 입력 때 한 번** (`source: startup`, 되살린 뒤엔 첫 입력 전엔 안 옴. agy 와 같음). 그래서 뜬 직후엔 화면 맨 아래가 `? for shortcuts` 면 `idle`(event `Ready`)로 적음 (`new` 가 최대 60초 기다림, 이후 조회 때도 확인. 서버 DB 쪽도 `ingest.py codex_screen` 이 같은 규칙).
+- 턴마다 `UserPromptSubmit` → (`PreToolUse` → [`PermissionRequest`] → `PostToolUse`)\* → `Stop`. `Stop` 의 `last_assistant_message` 가 마지막 답.
+- **승인 대기 = `PermissionRequest` 훅** (agy 와 달리 훅이 있음) → `waiting`(detail `승인 대기: <명령>`). 승인/거부해도 그걸 알리는 훅이 바로는 안 와서 (승인하면 명령이 끝나야 `PostToolUse`, 거부는 `Interrupt`) **선택창 안내(`Press enter to confirm or esc to cancel`)가 화면에서 사라지면** `busy`(event `DialogClosed`)로 되돌림. 선택지: `1. Yes` / `2. Yes, and don't ask again…` / `3. No` (`cardinal keys <이름> Enter` 또는 `Escape`).
+- **Esc 중단 = `Interrupt` 훅** (`Stop` 은 안 옴) → hook.ts 가 `idle` + event `Interrupted` 로 적음. 롤아웃에도 `turn_aborted` 가 남아서 `interruptedAt` 이 보조로 봄. 작업 중엔 `Working (10s • esc to interrupt)` 줄이 입력창 위에 있어서(맨 아래 3줄이 아님) 화면 판정은 아래 12줄에서 `esc to interrupt` 를 찾음. 중단해도 입력창은 비워짐 (claude 와 달리 프롬프트를 되돌려 놓지 않음).
+- 같은 입력창이라 `send` 는 claude 와 똑같이 붙여넣기 → Enter → `UserPromptSubmit` 확인. 여러 줄 입력도 됨.
+
+### 트랜스크립트 (롤아웃)
+
+`~/.codex/sessions/YYYY/MM/DD/rollout-<시각>-<세션 ID>.jsonl`. 날짜 폴더 아래라 ID 만으로 경로를 못 구함 → **훅의 `transcript_path` 를 state 에 적어서** 씀 (revive 도 이어받음). 한 줄 = 한 레코드, 같은 내용이 `response_item` 으로도 중복 기록되니 `event_msg` 만 씀:
+
+```
+task_started → item_completed(UserMessage) → item_completed(AgentMessage: commentary…) → item_completed(McpToolCall | CommandExecution)… → AgentMessage(final_answer) → task_complete
+                                                                                                                      (Esc 중단이면 turn_aborted)
+```
+
+`transcript.ts readTurns` 가 첫 줄(`session_meta`)로 codex 파일을 알아보고 `codex.ts parseTurns` 로 넘김. 응답 = `AgentMessage` 전부(중간 보고 포함), 도구 = `McpToolCall`(`mcp__<서버>__<도구>`) / `CommandExecution`(`Bash`), 완료 = `task_complete`, 중단 = `turn_aborted`. Python 쪽은 `admin.py _parse_codex_turns`, `ingest.py interrupted_at`.
+
+### 되살리기
+
+`revive` 는 훅이 마지막으로 본 세션 ID 와 롤아웃 파일이 있으면 `codex … resume <세션 ID>` (같은 대화), 첫 입력 전에 죽었으면 새로 띄움. 신뢰는 넣고 띄움 (이미 신뢰했던 폴더). 오버라이드(`-c`) 는 `resume` 앞에 둠.
+
+### 관리자·스테이지
+
+`CARDINAL_ADMIN_BACKEND=tmux`(기본)에서 관리자가 **claude + agy + codex 3중화**: `<base>-codex` 세션이 같이 뜸 (`codex` CLI 가 PATH 에 없으면 그것만 건너뜀). 스테이지엔 `codex · 코덱스` 버튼이 있음. 한도 소진 자동 승계(claude → agy)는 그대로이고 codex 는 수동 선택·인수인계 대상. 자세히는 [admin-session.md](admin-session.md), [stage.md](stage.md).
+
+### 확인한 것 / 안 되는 것
+
+확인 (codex-cli 0.160 → 0.177.4, 임시 `CARDINAL_HOME`, 포트 7889/7890):
+- CLI `new --agent codex --trust --prompt --wait` → `idle`, 카디널 MCP 도구(`ping_card` 가짜 서버) 호출 성공 (헤더 `X-Cardinal-Instance`/`X-Cardinal-Key` 가 환경변수에서 실림), `send --wait`(여러 줄 포함) → 응답·도구 목록이 `report`/`last` 로, 안내(`developer_instructions`)가 적용됨.
+- 승인 대기 → `waiting` + detail, `keys Escape` → `idle`/`Interrupted`, 작업 중 `keys Escape` → 중단. `kill` 후 `revive` → `resume` 으로 같은 대화, `idle`(Ready).
+- 서버: 관리자 3중화 기동, 스테이지 웹소켓으로 `agent: codex` 에게 말 걸어 답 받음 (`stage-history.md` 에 기록). 롤아웃 파서(Python/TS) 실제 파일로 확인.
+
+안 되는 것 / 미확인:
+- 스테이지 캐릭터 전용 Spine 리소스가 없음 → 코덱스는 아로나 모델에 이름·대사만 다름.
+- 자동 승계(한도 소진)는 claude → agy 만. codex 한도 소진 문구 감지는 없음.
+- `PermissionRequest` 로 MCP 도구가 승인을 물을 땐(`approve` 가 아닌 도구) 화면 판정은 명령 줄(`$ …`)이 없어 detail 이 짧을 수 있음.
+- 실제 Codex 로 쓰는 모델·계정 한도는 사용자 설정을 따름 (카디널은 `--model` 등을 `-- …` 로 넘기기만).
+- 테스트한 대화들은 `~/.codex/sessions` 와 `codex resume` 목록에 남음 (`codex delete <ID>` 로 정리).
+
 ## CLI
 
 ```
-cardinal new <이름> [--role worker|master] [--agent claude|agy] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude·agy 인자...]
+cardinal new <이름> [--role worker|master] [--agent claude|agy|codex] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude·agy·codex 인자...]
 cardinal ls [--json]
 cardinal status <이름> [--json]
 cardinal send <이름> <텍스트|-> [--wait] [--timeout 초] [--no-enter] [--force]

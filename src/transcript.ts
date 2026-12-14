@@ -9,6 +9,7 @@
 //   /clear, /compact 명령 줄, 압축 요약, 명령 출력 (origin 없음) → 무시
 import fs from 'node:fs';
 import { isAgyRecord, parseTurns as parseAgyTurns } from './agy.js';
+import { interruptedAtTail as codexInterruptedAt, isCodexRecord, parseTurns as parseCodexTurns } from './codex.js';
 
 export interface ToolCall {
   name: string;
@@ -64,7 +65,10 @@ export function readTurns(file: string): Turn[] {
   // Antigravity(agy) 트랜스크립트는 형식이 달라서 agy.ts 파서로 (첫 줄 모양으로 구분)
   const first = raw.slice(0, raw.indexOf('\n') >>> 0);
   try {
-    if (isAgyRecord(JSON.parse(first))) return parseAgyTurns(raw);
+    const firstRec = JSON.parse(first);
+    if (isAgyRecord(firstRec)) return parseAgyTurns(raw);
+    // Codex 롤아웃도 형식이 달라서 codex.ts 파서로
+    if (isCodexRecord(firstRec)) return parseCodexTurns(raw);
   } catch {
     // 첫 줄이 아직 덜 쓰였거나 빈 파일
   }
@@ -133,6 +137,8 @@ export function interruptedAt(file: string): string | undefined {
     return undefined;
   }
   const raw = buf.toString('utf8');
+  // Codex 롤아웃 (끝 구간만 읽으니 첫 줄 모양으로는 못 구분 → 파일 이름으로)
+  if (/(^|\/)rollout-[^/]*\.jsonl$/.test(file)) return codexInterruptedAt(raw);
   const hasOrigin = raw.includes('"origin":{"kind"');
   const lines = raw.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {

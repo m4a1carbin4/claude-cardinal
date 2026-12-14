@@ -14,6 +14,7 @@
 ~/.cardinal/stage-assets/
   arona_spr/arona_spr.skel, arona_spr.atlas, arona_spr.png   # Spine 4.2 (claude 관리자 = 아로나)
   prana_spr/NP0035_spr.skel, NP0035_spr.atlas, NP0035_spr.png # Spine 4.2 (agy 관리자 = 프라나)
+  # codex 관리자 = 코덱스: 전용 리소스 없음, 아로나 모델을 이름·대사만 바꿔 씀
   bg/BG_AronaRoom.jpg
 ```
 
@@ -29,14 +30,14 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 
 ## 흐름
 
-1. 페이지가 `/api/health`에서 관리자 상태를 확인하고 `/ws/stage`에 붙음 (기본: tmux 이중화 관리자 `cardinal-claude` = 아로나, `cardinal-agy` = 프라나, `CARDINAL_ADMIN_BACKEND=sdk`면 레거시 SDK 관리자로 브리지)
-2. 패널 상단의 `Claude · 아로나` / `agy · 프라나` 버튼으로 요청 대상 세션을 교차 선택하면 같은 스테이지 템플릿에서 캐릭터 모델·모션 데이터가 아로나 ↔ 프라나로 즉시 전환됨. 선택하지 않으면 이전 마지막 사용 세션(`admin_state.json`, 최초 기본값 `claude`)으로 전달됨
+1. 페이지가 `/api/health`에서 관리자 상태를 확인하고 `/ws/stage`에 붙음 (기본: tmux 다중화 관리자 `cardinal-claude` = 아로나, `cardinal-agy` = 프라나, `cardinal-codex` = 코덱스, `CARDINAL_ADMIN_BACKEND=sdk`면 레거시 SDK 관리자로 브리지)
+2. 패널 상단의 `Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` 버튼으로 요청 대상 세션을 교차 선택하면 같은 스테이지 템플릿에서 캐릭터 모델·모션 데이터가 아로나 ↔ 프라나로 즉시 전환됨. 선택하지 않으면 이전 마지막 사용 세션(`admin_state.json`, 최초 기본값 `claude`)으로 전달됨
 3. 서버(`AdminManager`)가 `[스테이지] <말>` 형식으로 활성 tmux 관리자 세션에 전달하며, 다른 에이전트에서 전환·승계된 경우 미동기화 공유 대화 요약과 공유 작업 위치(`/sessions/cardinal/NOTES.md`, `stage-history.md`)를 `[인수인계]` 헤더로 함께 넘김
-4. 서버가 트랜스크립트(Claude `.jsonl` / agy `transcript.jsonl`)를 실시간 감시해 텍스트 블록이 생길 때마다 `message`로 스트리밍 → 스테이지가 말풍선·표정(`[emo:NN]`)·TTS로 재생하고, 완료된 턴은 공유 기록(`/sessions/cardinal/stage-history.md`)에 저장함
+4. 서버가 트랜스크립트(Claude `.jsonl` / agy `transcript.jsonl` / codex 롤아웃 `rollout-*.jsonl`)를 실시간 감시해 텍스트 블록이 생길 때마다 `message`로 스트리밍 → 스테이지가 말풍선·표정(`[emo:NN]`)·TTS로 재생하고, 완료된 턴은 공유 기록(`/sessions/cardinal/stage-history.md`)에 저장함
 5. **클로드 사용량 소진 시 자동 승계**: `claude` 턴의 응답 또는 tmux 화면에서 한도/사용량 소진이 감지되면 원시 오류 대신 `failover` 이벤트를 보내고, 활성 세션을 `agy`로 자동 전환해 직전 작업 맥락과 함께 동일 요청을 `cardinal-agy`로 이어 처리함
 6. 답 → 대사: 코드 블록은 "(코드는 대화 탭에서)"로 바꾸고, 표·가로줄은 빼고, 마크다운 기호를 지우고, 문단마다 한 덩어리(160자 넘으면 문장 끝에서 자름). `[emo:NN]`은 그 문단부터 표정 번호
 
-**오른쪽 대화 패널** (ChatGPT 식): 상태·`Claude · 아로나` / `agy · 프라나` 선택 → 대화 목록 → 접힌 `설정 · 목소리` → 입력 상자가 한 칸에 모여 있음.
+**오른쪽 대화 패널** (ChatGPT 식): 상태·`Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` 선택 → 대화 목록 → 접힌 `설정 · 목소리` → 입력 상자가 한 칸에 모여 있음.
 
 - 내 말은 오른쪽 둥근 말풍선, 관리자 답은 왼쪽에 이름 + 글(코드 블록·`코드`·**굵게** 서식, 같은 관리자가 이어 말하면 이름 줄 생략). 승계·확인 대기·실패는 가운데 작은 알림.
 - 관리자가 일하는 동안 점 셋, 입력 상자 아래 줄에 🎤 · `■ 중단`(일하는 동안만) · `↑` 보내기. 입력칸은 글 길이에 따라 최대 160px 까지 늘어남. 바닥 근처를 보고 있을 때만 새 글에 따라 내려감.
@@ -252,7 +253,7 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 | `web/src/asr/listen.ts` | 마이크를 열어 둔 채 16kHz 로 받아 말소리 구간 자르기 (누르는 동안·계속 듣기) |
 | `web/src/stage/` | BA-REA 캐릭터 스테이지 모듈 (`src/` 그대로 + `panelToggle.ts`). 고칠 땐 BA-REA 쪽과 맞출 것 |
 | `web/vite.config.ts` | `stage.html` 빌드 입력, 개발 서버 `/stage-assets`·`/stage-tts` 프록시 |
-| `server/cardinal_server/admin.py` | tmux 이중화 관리자(`claude`+`agy`) 관리, 트랜스크립트 스트리밍, 공유 기록(`stage-history.md`), 클로드 한도 소진 감지·`agy` 자동 승계 |
+| `server/cardinal_server/admin.py` | tmux 다중화 관리자(`claude`+`agy`+`codex`) 관리, 트랜스크립트 스트리밍, 공유 기록(`stage-history.md`), 클로드 한도 소진 감지·`agy` 자동 승계 |
 | `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage/admin/*`, `/stage`, `/stage-assets/…`, `/stage-tts/{engine,models}/…`, `/api/stage/tts/…`, `/api/stage/voices…` |
 | `server/cardinal_server/sdk.py` | `turn_start` 이벤트, 관리자 프롬프트의 스테이지 규칙·표정 목록 |
 | `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_TTS_*` |

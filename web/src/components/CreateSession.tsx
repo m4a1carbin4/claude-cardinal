@@ -98,6 +98,7 @@ export function CreateSession({ health, onClose, onCreated }: { health: Health |
             <select value={agent} onChange={(e) => setAgent(e.target.value as Agent)}>
               <option value="claude">Claude Code (claude)</option>
               <option value="agy">Antigravity CLI (agy)</option>
+              <option value="codex">OpenAI Codex CLI (codex)</option>
             </select>
           </label>
         )}
@@ -120,8 +121,8 @@ export function CreateSession({ health, onClose, onCreated }: { health: Health |
         </label>
         {backend === 'tmux' ? (
           <label>
-            {agent === 'agy' ? 'agy' : 'claude'} 추가 인자 (선택)
-            <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder={agent === 'agy' ? '예: --model gemini-4-neon-high' : '예: --model sonnet'} />
+            {agent} 추가 인자 (선택)
+            <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder={agent === 'agy' ? '예: --model gemini-4-neon-high' : agent === 'codex' ? '예: --model gpt-5 --sandbox workspace-write' : '예: --model sonnet'} />
           </label>
         ) : (
           <>

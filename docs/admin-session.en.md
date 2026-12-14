@@ -4,6 +4,13 @@
 
 **One master session** that looks after the whole Cardinal install. Every time the SDK-mode server (`cardinal-server --sdk`) starts, the server brings it up itself and continues **the same session ID and the same claude conversation**. You talk to it and have it manage sessions, routes and channels.
 
+## Multi-agent tmux admin (default, `CARDINAL_ADMIN_BACKEND=tmux`)
+
+The section below describes the legacy single SDK admin. By default the server instead starts **three tmux master sessions** in the Cardinal repo (the Korean [admin-session.md](admin-session.md) has the full description):
+
+- `<CARDINAL_ADMIN>-claude` (Claude Code), `<CARDINAL_ADMIN>-agy` (Antigravity CLI) and `<CARDINAL_ADMIN>-codex` (OpenAI Codex CLI, skipped alone when `codex` isn't on PATH — see [Codex sessions](session-system.en.md#codex-sessions-codex)). Reserved names; all have `/mcp/admin` rights and share the drive folder `/sessions/<base>` (`NOTES.md`, `stage-history.md`).
+- The stage picks which one to talk to (`Claude · 아로나` / `agy · 프라나` / `codex · 코덱스`). Automatic failover on a usage limit is `claude → agy`; `codex` is a manual pick or manual handover target.
+
 ## How it starts
 
 - Named `cardinal` (change with `CARDINAL_ADMIN`, `CARDINAL_ADMIN=0` turns it off). SDK mode only

@@ -154,7 +154,7 @@ class CardinalMcp:
         if not self.settings.admin or row.get("role") != "master":
             return False
         if self.settings.admin_backend == "tmux":
-            names = {f"{self.settings.admin}-claude", f"{self.settings.admin}-agy"}
+            names = {f"{self.settings.admin}-claude", f"{self.settings.admin}-agy", f"{self.settings.admin}-codex"}
             return row.get("backend") == "tmux" and row["name"] in names and bool(row.get("admin"))
         return (row["name"] == self.settings.admin and row.get("backend") == "sdk"
                 and bool((row.get("sdk_options") or {}).get("admin")))
@@ -253,7 +253,7 @@ class CardinalMcp:
         for m in (self.master, self.admin):
             m.add_tool(self.session_new, name="session_new", description=(
                 "독립 워커 세션 만들기 (내장 서브 에이전트 대신). cwd 를 안 주면 너와 같은 작업 폴더, backend 를 안 주면 너와 같은 방식. "
-                "agent: tmux 세션 안에서 돌릴 에이전트 (claude = Claude Code, agy = Antigravity CLI). 안 주면 너와 같은 것 (sdk 는 claude만). "
+                "agent: tmux 세션 안에서 돌릴 에이전트 (claude = Claude Code, agy = Antigravity CLI, codex = OpenAI Codex CLI). 안 주면 너와 같은 것 (sdk 는 claude만). "
                 "prompt 를 주면 바로 첫 지시를 보내고, wait=true 면 그 턴의 응답까지 기다려 돌려줌. "
                 "attachments: 첫 지시에 붙일 웹드라이브 경로 목록"))
             m.add_tool(self.session_new_worktree, name="session_new_worktree", description=(

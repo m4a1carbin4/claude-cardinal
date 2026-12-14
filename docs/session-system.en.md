@@ -2,7 +2,7 @@
 
 [한국어](session-system.md)
 
-Groundwork before Cardinal proper. One Claude Code session = one tmux session (Antigravity CLI with `--agent agy`, [below](#antigravity-sessions-agy)), driven from the CLI, a WebSocket server, or another Claude session.
+Groundwork before Cardinal proper. One Claude Code session = one tmux session (Antigravity CLI with `--agent agy`, OpenAI Codex CLI with `--agent codex` — [below](#codex-sessions-codex) — [below](#antigravity-sessions-agy)), driven from the CLI, a WebSocket server, or another Claude session.
 
 ## Overview
 
@@ -34,10 +34,11 @@ The CLI talks to tmux and the state files directly; no server needed. The server
 | `src/store.ts` | Read/write session record files |
 | `src/hook.ts` | Claude Code hook. Turns hook events into session state |
 | `src/session.ts` | Create, status, send/keys/wait, report, kill |
-| `src/transcript.ts` | Parses the transcript (jsonl) into turns (agy files go to `agy.ts`) |
+| `src/transcript.ts` | Parses the transcript (jsonl) into turns (agy files go to `agy.ts`, codex rollouts to `codex.ts`) |
 | `src/agy.ts` | [Antigravity sessions](#antigravity-sessions-agy): Cardinal plugin, `--settings`, screen checks, transcript parser |
 | `src/agy-hook.ts` | agy hook (called by the plugin). Updates state from events, injects the Cardinal instructions at the first input |
 | `src/agy-mcp.ts` | Cardinal MCP bridge for agy (stdio ⇄ server Streamable HTTP) |
+| `src/codex.ts` | [Codex sessions](#codex-sessions-codex): `-c` overrides (hooks, MCP, instructions, trust), screen checks, rollout parser (hooks reuse `hook.ts`) |
 | `src/reply.ts` | `cardinal reply` (reply to a channel event via the server) |
 | `src/cli.ts` | The `cardinal` command |
 | `bin/cardinal` | CLI wrapper script |
@@ -366,10 +367,80 @@ Limitations / differences:
 - Whether agy uses the Cardinal MCP server's `instructions` is unverified. The instructions are injected separately through the SessionStart system message.
 - Conversations created during testing stay in agy's `/resume` list (clean up with `agy conversations`).
 
+## Codex sessions (codex)
+
+`cardinal new <name> --agent codex` runs **OpenAI Codex CLI (`codex`)** inside tmux instead of Claude Code. The server, web UI and the MCP `session_new` accept `agent: codex` too (tmux backend only). Verified versions: codex-cli 0.160 – 0.177 (`codex login` must already be done). The code is one file, `src/codex.ts`, plus `hook.ts` reused as is (same hook script as claude).
+
+```
+cardinal new c1 --agent codex --trust --prompt "..." --wait   # args after -- go to codex (e.g. -- --model gpt-5 --sandbox workspace-write)
+cardinal send c1 "..." --wait / report / last / keys / screen / kill / revive   # same as claude sessions
+```
+
+Unlike agy, **Cardinal touches no global user config or plugin files**. Codex applies `-c key=value` (TOML) overrides to that process only, so hooks, MCP, instructions and trust all go on the command line (measured):
+
+```
+tmux … "exec env CARDINAL_SESSION=… CARDINAL_INSTANCE=… CARDINAL_ROLE=… CARDINAL_HOME=… PATH=… \
+   [CARDINAL_MCP_KEY=<HMAC>] \
+   codex --dangerously-bypass-hook-trust -c check_for_update_on_startup=false \
+     -c 'hooks.<event>=[{hooks=[{type="command",command="node hook.js <hook dir>",timeout=10}]}]' …(7 events) \
+     [-c 'projects={"<working dir>"={trust_level="trusted"}}'] -c 'developer_instructions="<Cardinal instructions>"' \
+     [-c 'mcp_servers.cardinal.url="<server>/mcp/<level>"' -c 'mcp_servers.cardinal.env_http_headers={…}' …] \
+     --ask-for-approval on-request [codex args… (server adds --add-dir=<drive>)] [resume <session id>] ['<first prompt>']"
+```
+
+- The working directory is tmux `-c`. The first prompt (`--prompt`) is a positional argument.
+- **Hooks**: `hooks.<event>` overrides plus `--dangerously-bypass-hook-trust`. Non-managed hooks normally need a human to trust them in `/hooks`; this flag skips that **for this process only**. The hook input JSON is the same snake_case as claude's (`session_id`, `transcript_path`, `hook_event_name`, `prompt`, `tool_name`, …), so **`hook.ts` is used as is**. Events used: `SessionStart` `UserPromptSubmit` `PreToolUse` `PermissionRequest` `PostToolUse` `Stop` `Interrupt`.
+- **MCP**: codex speaks Streamable HTTP MCP natively, so there is no stdio bridge like agy's. Header values are read from environment variables (`CARDINAL_INSTANCE`, `CARDINAL_MCP_KEY`) through `env_http_headers`, so the key never shows in the command line (`ps`). `tool_timeout_sec=3700` (long-waiting tools) and `default_tools_approval_mode="approve"` (no approval prompts for Cardinal tools). **Tool names are the same `mcp__cardinal__*` as claude**, so the role prompts keep them. The server is stateless, so after a restart the next call just works (`mcp-reconnect` succeeds immediately for codex sessions).
+- **Instructions (system prompt)**: `developer_instructions` (instead of claude's `--append-system-prompt`). The role prompts only change `tmux-Claude Code session` → `tmux-Codex CLI (codex) session` and `Bash` → `shell commands`.
+- **Trust**: with `--trust` (and on revive) `projects={"<dir>"={trust_level="trusted"}}` trusts the folder for this process only — no dialog, nothing written to `config.toml`. For paths containing dots (`~/.cardinal/…`), `-c projects."<path>".trust_level=…` fails because the dotted-key parser ignores the quotes and splits the path, so an **inline table** is used (measured). Without `--trust`, a new folder shows the `Trust this folder?` dialog (default `1. Trust and continue`); Cardinal reports `trustPrompt` and you pass it with `cardinal keys <name> Enter`.
+- **Update prompt off**: `-c check_for_update_on_startup=false`. Otherwise an `Update now` dialog appears at startup whose default runs the installer, so a stray Enter updates codex (measured).
+- **Approval policy**: unless the user args contain `-a/--ask-for-approval`, `--dangerously-bypass-approvals-and-sandbox` or `--approve-for-me`, `--ask-for-approval on-request` is added. Left unset it once came up as `granular` (auto-deny outside the sandbox) depending on the environment (measured).
+
+### State (hook → state, measured)
+
+- **`SessionStart` fires at the first input, not at startup** (`source: startup`; after a revive it doesn't fire before the first input either — same as agy). So right after launch, when the bottom of the screen shows `? for shortcuts`, Cardinal records `idle` (event `Ready`) (`new` waits up to 60 s, and later queries check again; on the server side `ingest.py codex_screen` follows the same rule).
+- Per turn: `UserPromptSubmit` → (`PreToolUse` → [`PermissionRequest`] → `PostToolUse`)\* → `Stop`. `Stop.last_assistant_message` is the last answer.
+- **Approval wait = the `PermissionRequest` hook** (unlike agy, there is a hook) → `waiting` (detail `승인 대기: <command>`). No hook announces the approval or denial right away (approval: `PostToolUse` only after the command finishes; denial: `Interrupt`), so **when the dialog hint (`Press enter to confirm or esc to cancel`) disappears from the screen**, the state returns to `busy` (event `DialogClosed`). Choices: `1. Yes` / `2. Yes, and don't ask again…` / `3. No` (`cardinal keys <name> Enter` or `Escape`).
+- **Esc interrupt = the `Interrupt` hook** (no `Stop`) → hook.ts records `idle` + event `Interrupted`. The rollout also gets a `turn_aborted` record, which `interruptedAt` uses as a backup. While busy the `Working (10s • esc to interrupt)` line sits above the input box (not in the bottom 3 lines), so the screen check looks for `esc to interrupt` in the bottom 12 lines. The input box is empty after an interrupt (codex doesn't put the prompt back, unlike claude).
+- `send` is the same as for claude: paste → Enter → confirm `UserPromptSubmit`. Multi-line input works.
+
+### Transcript (rollout)
+
+`~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl`. It sits under a date folder, so the path can't be derived from the ID — Cardinal **stores the hook's `transcript_path` in the state** (revive carries it over). One line = one record; the same content is duplicated as `response_item`, so only `event_msg` is used:
+
+```
+task_started → item_completed(UserMessage) → item_completed(AgentMessage: commentary…) → item_completed(McpToolCall | CommandExecution)… → AgentMessage(final_answer) → task_complete
+                                                                                                                      (turn_aborted on Esc interrupt)
+```
+
+`transcript.ts readTurns` recognises a codex file by its first line (`session_meta`) and hands it to `codex.ts parseTurns`. The answer is all `AgentMessage` items (progress notes included), tools are `McpToolCall` (`mcp__<server>__<tool>`) / `CommandExecution` (`Bash`), done = `task_complete`, interrupted = `turn_aborted`. On the Python side: `admin.py _parse_codex_turns` and `ingest.py interrupted_at`.
+
+### Reviving
+
+`revive` runs `codex … resume <session id>` (same conversation) if the last session ID seen by the hooks has a rollout file; if it died before the first input, it starts fresh. Trust is passed (the folder was trusted before). The `-c` overrides go before `resume`.
+
+### Admins and the stage
+
+With `CARDINAL_ADMIN_BACKEND=tmux` (default) the admin is **claude + agy + codex**: a `<base>-codex` session starts too (skipped alone if the `codex` CLI isn't on PATH). The stage has a `codex · 코덱스` button. Automatic usage-limit failover stays claude → agy; codex is a manual pick / handover target. See [admin-session.en.md](admin-session.en.md) and [stage.en.md](stage.en.md).
+
+### Verified / not working
+
+Verified (codex-cli 0.160 → 0.177.4, temporary `CARDINAL_HOME`, ports 7889/7890):
+- CLI `new --agent codex --trust --prompt --wait` → `idle`; a Cardinal MCP tool (`ping_card` on a fake server) call succeeded (the `X-Cardinal-Instance`/`X-Cardinal-Key` headers came from the environment); `send --wait` (including multi-line) → the answer and tool list through `report`/`last`; the instructions (`developer_instructions`) took effect.
+- Approval wait → `waiting` + detail; `keys Escape` → `idle`/`Interrupted`; `keys Escape` while busy interrupts. `kill` then `revive` → same conversation via `resume`, `idle` (Ready).
+- Server: the 3-way admin starts; talking to `agent: codex` over the stage websocket got an answer (recorded in `stage-history.md`). Both rollout parsers (Python/TS) were checked against real files.
+
+Not working / unverified:
+- There is no dedicated Spine asset for the stage character: codex uses the Arona model with a different name and lines.
+- Automatic failover (usage limit) is claude → agy only. There is no detection of codex usage-limit messages.
+- When an MCP tool asks for approval through `PermissionRequest` (tools not set to `approve`), the screen check has no command line (`$ …`), so the detail may be short.
+- Model and account limits follow the user's codex setup (Cardinal only passes `--model` etc. through `-- …`).
+- Conversations created during testing stay in `~/.codex/sessions` and the `codex resume` list (clean up with `codex delete <ID>`).
+
 ## CLI
 
 ```
-cardinal new <name> [--role worker|master] [--agent claude|agy] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude/agy args...]
+cardinal new <name> [--role worker|master] [--agent claude|agy|codex] [--cwd DIR] [--trust] [--prompt TEXT] [--wait] [--no-mcp] [-- claude/agy/codex args...]
 cardinal ls [--json]
 cardinal status <name> [--json]
 cardinal send <name> <text|-> [--wait] [--timeout SEC] [--no-enter] [--force]
