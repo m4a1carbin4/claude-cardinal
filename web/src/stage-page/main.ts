@@ -19,7 +19,9 @@ const MARK = '[스테이지]';
 const READ_ALL_KEY = 'cardinal.stage.readAll';
 const SOUND_KEY = 'cardinal.stage.sound';
 
-type AdminAgent = 'claude' | 'agy';
+type AdminAgent = 'claude' | 'agy' | 'codex';
+const ADMIN_AGENTS: readonly AdminAgent[] = ['claude', 'agy', 'codex'];
+const isAdminAgent = (a: unknown): a is AdminAgent => ADMIN_AGENTS.includes(a as AdminAgent);
 
 interface StageProfile {
   model: SpineModel;
@@ -51,6 +53,17 @@ const PROFILES: Record<AdminAgent, StageProfile> = {
     ],
     shortLabel: 'agy · 프라나',
   },
+  // 코덱스 전용 스파인 리소스는 아직 없음 → 아로나 모델에 이름·대사만 코덱스 (docs/stage.md "캐릭터")
+  codex: {
+    model: aronaModel,
+    character: { ...aronaCharacter, name: '코덱스' },
+    wakeReplies: [
+      { text: '네, 선생님. 코덱스입니다. 말씀하세요.', emotion: 20 },
+      { text: '부르셨어요, 선생님?', emotion: 2 },
+      { text: '코덱스, 듣고 있어요.', emotion: 3 },
+    ],
+    shortLabel: 'codex · 코덱스',
+  },
 };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -72,6 +85,7 @@ const adminResetBtn = $<HTMLButtonElement>('admin-reset');
 const agentBtns = {
   claude: adminBar.querySelector<HTMLButtonElement>('button[data-agent="claude"]')!,
   agy: adminBar.querySelector<HTMLButtonElement>('button[data-agent="agy"]')!,
+  codex: adminBar.querySelector<HTMLButtonElement>('button[data-agent="codex"]')!,
 };
 
 // spine 로더는 헤더를 못 붙여서 리소스 요청엔 쿠키로 토큰을 실어 보냄
@@ -143,7 +157,7 @@ void tts.init();
 // 소리가 있는 대사는 끝나고 잠깐만 쉬고 다음 줄 (기본 0.8초는 말이 끊겨 들림)
 const TTS_HOLD_MS = 250;
 
-// ---- 동적 캐릭터 스테이지 (동일 템플릿: claude = 아로나, agy = 프라나) ----
+// ---- 동적 캐릭터 스테이지 (동일 템플릿: claude = 아로나, agy = 프라나, codex = 코덱스(아로나 모델)) ----
 let stage: CharacterStage | null = null;
 let mountedAgent: AdminAgent | null = null;
 let stageReady: Promise<void> = Promise.resolve();
@@ -206,7 +220,7 @@ mountTts($('tts'), tts, (text, audio) => {
   void stageReady.then(() => stage?.agent.play({ text, audio, holdMs: TTS_HOLD_MS }));
 });
 
-// ---- 관리자 세션 연결 (/ws/stage: tmux 이중화 claude+agy 또는 레거시 SDK) ----
+// ---- 관리자 세션 연결 (/ws/stage: tmux 다중화 claude+agy+codex 또는 레거시 SDK) ----
 
 interface AgentInfo {
   name: string;
@@ -239,7 +253,7 @@ function renderAdminBar() {
     return;
   }
   adminBar.hidden = false;
-  for (const a of ['claude', 'agy'] as const) {
+  for (const a of ADMIN_AGENTS) {
     const btn = agentBtns[a];
     const info = agentsInfo[a];
     btn.classList.toggle('on', activeAgent === a);
@@ -269,11 +283,11 @@ function speak(text: string) {
   for (const l of lines) void say(l.text, l.emotion);
 }
 
-const agentLabel = (a: string | undefined) => (a === 'claude' || a === 'agy' ? PROFILES[a].character.name : (a ?? '관리자'));
+const agentLabel = (a: string | undefined) => (isAdminAgent(a) ? PROFILES[a].character.name : (a ?? '관리자'));
 
 function applyAdminState(m: any) {
   if (m.mode === 'tmux' || m.mode === 'sdk') mode = m.mode;
-  if (m.active === 'claude' || m.active === 'agy') activeAgent = m.active;
+  if (isAdminAgent(m.active)) activeAgent = m.active;
   if (m.agents) agentsInfo = m.agents;
   switchCharacter(activeAgent);
   renderAdminBar();
@@ -314,7 +328,7 @@ function onMessage(m: any) {
       break;
     case 'turn_start':
       ourTurn = m.origin === 'stage' || String(m.prompt ?? '').startsWith(MARK);
-      if (m.agent === 'claude' || m.agent === 'agy') {
+      if (isAdminAgent(m.agent)) {
         activeAgent = m.agent;
         switchCharacter(activeAgent);
         renderAdminBar();
@@ -332,8 +346,8 @@ function onMessage(m: any) {
       setReplying(false);
       break;
     case 'failover': {
-      const from: AdminAgent = m.from === 'agy' ? 'agy' : 'claude';
-      const to: AdminAgent = m.to === 'claude' ? 'claude' : 'agy';
+      const from: AdminAgent = isAdminAgent(m.from) ? m.from : 'claude';
+      const to: AdminAgent = isAdminAgent(m.to) ? m.to : 'agy';
       const reason = m.reason ? ` (${m.reason})` : '';
       note('failover', `⚡ ${PROFILES[from].character.name}(${from}) → ${PROFILES[to].character.name}(${to}) 작업 승계${reason}`);
       activeAgent = to;
@@ -436,7 +450,7 @@ function sendText(text: string): boolean {
   return true;
 }
 
-for (const a of ['claude', 'agy'] as const) {
+for (const a of ADMIN_AGENTS) {
   agentBtns[a].addEventListener('click', () => {
     if (mode !== 'tmux' || activeAgent === a) return;
     activeAgent = a;
@@ -499,7 +513,7 @@ stopBtn.addEventListener('click', () => {
 api.health().then(
   (h) => {
     const admin = h.admin;
-    const initial: AdminAgent = admin?.active === 'agy' ? 'agy' : 'claude';
+    const initial: AdminAgent = admin && isAdminAgent(admin.active) ? admin.active : 'claude';
     activeAgent = initial;
     switchCharacter(initial);
     if (!admin) {

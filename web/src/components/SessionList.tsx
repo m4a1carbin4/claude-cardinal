@@ -75,6 +75,7 @@ export function SessionList({
               {s.admin && <span className="role admin">admin</span>}
               {s.backend === 'sdk' && <span className="role sdk">SDK</span>}
               {s.agent === 'agy' && <span className="role agy" title="Antigravity CLI 세션">agy</span>}
+              {s.agent === 'codex' && <span className="role codex" title="OpenAI Codex CLI 세션">codex</span>}
               {isHidden && <span className="role">숨김</span>}
             </span>
             <span className="si-sub">

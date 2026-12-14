@@ -48,7 +48,8 @@ export function SessionView({
 }) {
   const sdk = session.backend === 'sdk';
   const agy = session.agent === 'agy';
-  const agentName = agy ? 'agy' : 'claude';
+  const codex = session.agent === 'codex';
+  const agentName = agy ? 'agy' : codex ? 'codex' : 'claude';
   const tabs = sdk ? SDK_TABS : TMUX_TABS;
   const [tab, setTab] = useState<Tab>(sdk ? 'live' : 'terminal');
   const [readonly, setReadonly] = useState(false);
@@ -137,8 +138,8 @@ export function SessionView({
               {session.sdk_options.permission_mode} · {session.sdk_options.model ?? '기본 모델'}
             </span>
           )}
-          <span title={`지금 ${agy ? 'agy 대화' : 'claude 세션'} ID (/clear 하면 바뀜)`}>
-            {agentName} <code>{(session.claude_session_id || (agy ? '첫 입력 전' : '')).slice(0, 8)}</code>
+          <span title={`지금 ${agy ? 'agy 대화' : codex ? 'codex 세션' : 'claude 세션'} ID (/clear 하면 바뀜)`}>
+            {agentName} <code>{(session.claude_session_id || (agy || codex ? '첫 입력 전' : '')).slice(0, 8)}</code>
           </span>
           <span title="세션 고유 키 (훅 폴더 이름)">
             id <code>{session.id.slice(0, 8)}</code>
@@ -195,11 +196,11 @@ export function SessionView({
             {!sdk && (
               <>
                 <dt>에이전트</dt>
-                <dd>{agy ? 'Antigravity CLI (agy)' : 'Claude Code'}</dd>
+                <dd>{agy ? 'Antigravity CLI (agy)' : codex ? 'OpenAI Codex CLI (codex)' : 'Claude Code'}</dd>
               </>
             )}
-            <dt>{agy ? 'agy 대화 ID' : 'claude 세션 ID'}</dt>
-            <dd><code>{session.claude_session_id || '-'}</code> <span className="muted small">(/clear 하면 바뀜{agy ? ', 첫 입력 때 정해짐' : ''})</span></dd>
+            <dt>{agy ? 'agy 대화 ID' : codex ? 'codex 세션 ID' : 'claude 세션 ID'}</dt>
+            <dd><code>{session.claude_session_id || '-'}</code> <span className="muted small">(/clear 하면 바뀜{agy || codex ? ', 첫 입력 때 정해짐' : ''})</span></dd>
             <dt>작업 폴더</dt>
             <dd><code>{session.cwd}</code></dd>
             <dt>만든 세션</dt>
