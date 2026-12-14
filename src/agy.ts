@@ -14,8 +14,8 @@ import path from 'node:path';
 import { ROOT } from './paths.js';
 import type { ToolCall, Turn } from './transcript.js';
 
-export type Agent = 'claude' | 'agy';
-export const AGENTS: Agent[] = ['claude', 'agy'];
+export type Agent = 'claude' | 'agy' | 'codex';
+export const AGENTS: Agent[] = ['claude', 'agy', 'codex'];
 export const agentOf = (meta: { agent?: Agent }): Agent => meta.agent ?? 'claude';
 
 const GEMINI_DIR = path.join(os.homedir(), '.gemini');

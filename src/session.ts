@@ -18,6 +18,7 @@ import {
 import { withLock } from './lock.js';
 import * as tmux from './tmux.js';
 import * as agy from './agy.js';
+import * as codex from './codex.js';
 import { interruptedAt, lastTurn, readTurns, type Turn } from './transcript.js';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
@@ -110,25 +111,26 @@ const MCP_MASTER_PROMPT = `
 `;
 
 // 이중화 tmux 관리자 세션 프롬프트 (server/cardinal_server/sdk.py 의 ADMIN_PROMPT 와 같은 규칙 + claude/agy 공유·인수인계)
+const CHARACTER: Record<agy.Agent, string> = { claude: '아로나', agy: '프라나', codex: '코덱스' };
 const MCP_ADMIN_PROMPT = (base: string, name: string, agent: agy.Agent, url: string) => {
-  const peer = `${base}-${agent === 'claude' ? 'agy' : 'claude'}`;
+  const peer = agy.AGENTS.filter((a) => a !== agent).map((a) => `"${base}-${a}"`).join(', ');
   return `
 너는 이 카디널 설치의 **관리자 세션(${name}, ${agent})**이다. 카디널 서버(FastAPI, ${url})가 띄운 이중화 tmux 관리자 중 하나로,
-동료 관리자 세션 "${peer}"와 같은 작업 폴더(${ROOT})와 같은 공유 관리자 폴더(/sessions/${base})를 함께 쓰며 작업을 이어받는다.
+동료 관리자 세션 ${peer}와 같은 작업 폴더(${ROOT})와 같은 공유 관리자 폴더(/sessions/${base})를 함께 쓰며 작업을 이어받는다.
 - 카디널 소스: ${ROOT} (작업 폴더). 문서는 docs/ (서버 흐름 docs/server.md, 세션 docs/session-system.md, 관리자 docs/admin-session.md, 스테이지 docs/stage.md)
 - 카디널 데이터: ${CARDINAL_HOME} (DB cardinal.db, 로그 logs/, 세션 기록 sessions/, 채널 첨부 inbox/). 읽어서 상태를 파악해도 된다
 - 모든 세션(워커·마스터, tmux·SDK)을 만들고, 지시하고, 결과를 받고, 다시 띄우고(session_restart), 끝낼 수 있다
 - 채널 라우트(어떤 디스코드·슬랙 메시지를 어느 세션에 넘길지)는 route_list / route_add / route_delete 로 관리한다
 - 서버·채널 상태는 server_status, 최근 채널 이벤트와 전달 결과는 event_list 로 본다
-- 공유 작업 내역 (claude ↔ agy 공통 위치):
+- 공유 작업 내역 (claude ↔ agy ↔ codex 공통 위치):
   - 장기 메모·운영 규칙·진행 중인 일은 반드시 공유 드라이브 \`/sessions/${base}/NOTES.md\` 에 적어 두고, 일을 시작하거나 인수인계받을 때 \`drive_read\` 로 읽어라
   - 스테이지·관리자 공유 대화 기록은 \`/sessions/${base}/stage-history.md\` 에 자동으로 쌓인다. \`[인수인계]\` 표시가 붙은 요청이 오면 요약과 함께 필요 시 \`stage-history.md\` 와 \`NOTES.md\` 를 확인해 끊김 없이 작업을 이어가라
 지켜야 할 것:
 - 서버 프로세스를 끄거나 다시 띄우는 일(launchctl, autostart.sh, systemctl 등)은 사람이 시킬 때만.
 - 카디널 소스 수정·커밋·푸시는 사람이 시킬 때만. 실행 중인 서버는 체크아웃된 코드로 돈다
 - 다른 세션을 끝내거나(kill) 라우트를 지우기 전에, 사람이 시킨 일인지 확인해라
-스테이지: \`[스테이지]\`로 시작하는 메시지는 웹 스테이지 페이지(${url}/stage)에서 사람이 캐릭터(${agent === 'agy' ? '프라나' : '아로나'})에게 말한 것이다.
-네 답은 캐릭터(${agent === 'agy' ? '프라나' : '아로나'}) 대사로 말풍선에 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
+스테이지: \`[스테이지]\`로 시작하는 메시지는 웹 스테이지 페이지(${url}/stage)에서 사람이 캐릭터(${CHARACTER[agent]})에게 말한 것이다.
+네 답은 캐릭터(${CHARACTER[agent]}) 대사로 말풍선에 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
 문단 맨 앞에 \`[emo:NN]\`을 붙이면 그 문단부터 표정이 바뀐다 (안 붙이면 기본 00). 자주 쓸 것:
   00 기본 미소, 03 눈웃음(기쁨), 11 아주 기쁨(하트), 13 뿌듯, 20·31 밝게 말하기, 32 활짝 웃음,
   02 놀람, 25 깨달음(반짝 눈), 22 결의(반짝 눈), 21 설렘, 04 당황, 28 경악, 16·19 부끄러운 당황, 18 부끄러워 외침,
@@ -141,6 +143,13 @@ const MCP_ADMIN_PROMPT = (base: string, name: string, agent: agy.Agent, url: str
 // agy 세션용으로 고친 안내. 카디널 MCP 도구 이름이 claude 와 다름 (플러그인 서버 cardinal_cardinal 의 도구)
 function promptFor(text: string, a: agy.Agent): string {
   if (a === 'claude') return text;
+  if (a === 'codex')
+    // 카디널 MCP 도구 이름은 claude 와 같음 (mcp__cardinal__*). 셸 도구 이름만 다름
+    return text
+      .replaceAll('tmux-Claude Code 세션', 'tmux-Codex CLI(codex) 세션')
+      .replaceAll('Claude Code 내장 서브 에이전트(Agent/Task 도구)', '내장 서브 에이전트')
+      .replaceAll('내장 서브 에이전트(Agent 도구)', '내장 서브 에이전트')
+      .replaceAll('Bash 로', '셸 명령으로');
   return text
     .replaceAll('tmux-Claude Code 세션', 'tmux-Antigravity CLI(agy) 세션')
     .replaceAll('mcp__cardinal__*', `카디널 MCP 서버(${agy.MCP_SERVER})의 도구`)
@@ -321,8 +330,8 @@ async function createLocked(opts: CreateOptions): Promise<SessionMeta> {
   if (!agy.AGENTS.includes(agent)) throw new Error(`모르는 에이전트: ${agent} (${agy.AGENTS.join(' | ')})`);
   const instanceId = randomUUID();
   const hdir = hookDir(instanceId);
-  // agy 는 대화 ID 를 미리 정할 수 없음 (--session-id 같은 게 없음). 첫 입력 때 SessionStart 훅이 알려줌
-  const claudeSessionId = agent === 'agy' ? '' : randomUUID();
+  // agy·codex 는 대화 ID 를 미리 정할 수 없음 (--session-id 같은 게 없음). agy 는 첫 입력 때, codex 는 뜰 때 SessionStart 훅이 알려줌
+  const claudeSessionId = agent === 'claude' ? randomUUID() : '';
   const claudeArgs = opts.claudeArgs ?? [];
   const mcp = opts.noMcp ? undefined : await mcpAttach(instanceId, role, admin);
 
@@ -347,20 +356,20 @@ async function createLocked(opts: CreateOptions): Promise<SessionMeta> {
   writeMeta(meta);
 
   try {
-    await launch(meta, mcp, agent === 'agy' ? [] : ['--session-id', claudeSessionId], opts.prompt, opts.trust);
+    await launch(meta, mcp, agent === 'claude' ? ['--session-id', claudeSessionId] : [], opts.prompt, opts.trust);
   } catch (e) {
     // 안 뜬 인스턴스를 가리키는 meta/훅 폴더가 남지 않게 롤백
     removeSession(name);
     throw e;
   }
-  if (agent === 'agy') await agyReady(name);
+  if (agent !== 'claude') await agyReady(name);
   else if (opts.trust) await acceptTrust(name, t);
   return meta;
 }
 
 // tmux 안에 claude/agy 띄우기 (새로 만들기 / 되살리기 공통).
-// session: claude 는 ['--session-id', id] 또는 ['--resume', id], agy 는 [] 또는 ['--conversation', id]
-// trust: agy 만 씀. 작업 폴더를 이 세션에서만 신뢰 목록에 넣어 다이얼로그를 안 띄움 (claude 는 acceptTrust 가 다이얼로그를 넘김)
+// session: claude 는 ['--session-id', id] 또는 ['--resume', id], agy 는 [] 또는 ['--conversation', id], codex 는 [] 또는 ['resume', id]
+// trust: agy·codex 만 씀. 작업 폴더를 이 세션에서만 신뢰 목록에 넣어 다이얼로그를 안 띄움 (claude 는 acceptTrust 가 다이얼로그를 넘김)
 async function launch(
   meta: SessionMeta,
   mcp: McpTarget | undefined,
@@ -370,7 +379,7 @@ async function launch(
 ): Promise<void> {
   const { name, role, instanceId } = meta;
   const agent = agy.agentOf(meta);
-  const adminBase = meta.adminBase || name.replace(/-(?:claude|agy)$/, '') || 'cardinal';
+  const adminBase = meta.adminBase || name.replace(/-(?:claude|agy|codex)$/, '') || 'cardinal';
   const serverUrl = mcp?.baseUrl ?? process.env.CARDINAL_SERVER_URL ?? 'http://127.0.0.1:7878';
   const systemPrompt = promptFor(
     (mcp
@@ -400,6 +409,32 @@ async function launch(
       // 카디널 MCP 다리(agy-mcp.ts)가 쓰는 주소·키. 없으면 다리는 도구 없는 빈 서버
       ...(mcp ? [`CARDINAL_MCP_URL=${mcp.url}`, `CARDINAL_MCP_KEY=${mcp.key}`] : []),
     ];
+  } else if (agent === 'codex') {
+    const hdir = hookDir(instanceId!);
+    const cfg = codex.configArgs({
+      // claude 와 같은 훅 스크립트(hook.ts): 입력 JSON 모양이 같음. 훅 폴더를 명령 인자로 박음
+      hookCommand: `${shq(process.execPath)} ${shq(path.join(ROOT, 'dist', 'hook.js'))} ${shq(hdir)}`,
+      cwd: meta.cwd,
+      trust,
+      instructions: systemPrompt,
+      mcp: mcp ? { url: mcp.url } : undefined,
+    });
+    argv = [
+      'codex',
+      '--dangerously-bypass-hook-trust', // 이 프로세스의 훅만 신뢰 확인 없이 돎 (사용자 훅 설정엔 영향 없음)
+      ...cfg,
+      // 승인 정책을 따로 안 줬으면 on-request: 샌드박스 밖 작업은 사람에게 물음 (PermissionRequest 훅 → waiting).
+      // 안 정하면 환경에 따라 granular(자동 거부)로 뜬 적이 있음 (실측)
+      ...(meta.claudeArgs.some((a) => /^(-a|--ask-for-approval|--dangerously-bypass-approvals-and-sandbox|--approve-for-me)(=|$)/.test(a))
+        ? []
+        : ['--ask-for-approval', 'on-request']),
+      ...meta.claudeArgs,
+      // resume 은 서브커맨드라 옵션 뒤에 둠: codex [옵션] resume <ID> [지시]
+      ...session,
+      ...(prompt ? [prompt] : []),
+    ];
+    // MCP 헤더 값은 env_http_headers 로 이 환경변수에서 읽음 (키가 명령줄에 안 보임). CARDINAL_INSTANCE 는 아래 공통 env 에 이미 있음
+    agentEnv = mcp ? [`${codex.MCP_ENV.key}=${mcp.key}`] : [];
   } else argv = [
     'claude',
     // 둘 다 값을 여러 개 받는 옵션이라 다음 인자가 -- 로 시작하는 자리에 둠 (끝에 두면 첫 지시를 값으로 먹음)
@@ -473,18 +508,24 @@ async function reviveLocked(name: string): Promise<ReviveResult> {
   const resumed =
     agent === 'agy'
       ? !!claudeSessionId && fs.existsSync(agy.transcriptPath(claudeSessionId))
-      : fs.existsSync(transcriptPath(meta.cwd, claudeSessionId));
+      : agent === 'codex'
+        ? !!claudeSessionId && !!prev?.transcriptPath && fs.existsSync(prev.transcriptPath)
+        : fs.existsSync(transcriptPath(meta.cwd, claudeSessionId));
   // 카디널 MCP 는 지금 서버 기준으로 다시 (서버 주소가 바뀌었을 수도, 서버 없이 살리면 CLI 방식)
   const mcp = await mcpAttach(meta.instanceId, meta.role, !!meta.admin);
   const now = new Date().toISOString();
   fs.mkdirSync(hdir, { recursive: true });
-  writeState(hdir, { state: 'starting', at: now, event: 'Revive', claudeSessionId });
+  // codex 는 롤아웃 경로를 훅 상태에서만 앎 → 이어받음 (첫 입력 전엔 훅이 안 옴)
+  writeState(hdir, { state: 'starting', at: now, event: 'Revive', claudeSessionId, ...(agent === 'codex' && prev?.transcriptPath ? { transcriptPath: prev.transcriptPath } : {}) });
   // 직접 살리면 kill 표시도 지움 (다음 서버 시작 때도 되살아나게)
   const { killedAt: _killed, ...rest } = meta;
   writeMeta({ ...rest, mcp: !!mcp, revivedAt: now });
   if (agent === 'agy') {
     // 전에 이 폴더를 이미 신뢰했으니 신뢰 목록에 넣고 띄움
     await launch({ ...meta, mcp: !!mcp }, mcp, resumed ? ['--conversation', claudeSessionId] : [], undefined, true);
+    await agyReady(name);
+  } else if (agent === 'codex') {
+    await launch({ ...meta, mcp: !!mcp }, mcp, resumed ? codex.RESUME_ARGS(claudeSessionId) : [], undefined, true);
     await agyReady(name);
   } else {
     await launch({ ...meta, mcp: !!mcp }, mcp, [resumed ? '--resume' : '--session-id', claudeSessionId]);
@@ -528,8 +569,11 @@ const SCREEN_RECHECK_MS = 800;
 // 이보다 좁으면 안내가 잘려서 안 보일 수 있어 화면 판정은 안 함 (잘못 판정할 바엔 건너뜀)
 const SCREEN_CHECK_MIN_WIDTH = 60;
 
-const footerShowsBusy = (screen: string) =>
-  BUSY_HINT_RE.test(screen.split('\n').filter((l) => l.trim()).slice(-3).join('\n'));
+// Codex 는 "Working (10s • esc to interrupt)" 줄이 입력창 위에 있어서 아래쪽 여러 줄을 봄
+const footerShowsBusy = (screen: string, agent: agy.Agent = 'claude') =>
+  agent === 'codex'
+    ? codex.BUSY_RE.test(codex.lastLines(screen, 12))
+    : BUSY_HINT_RE.test(screen.split('\n').filter((l) => l.trim()).slice(-3).join('\n'));
 
 // 응답이 나오기 전에 Esc 로 중단하면 트랜스크립트에 중단 표시가 안 남고 (실측) 프롬프트가 입력창으로 되돌아옴.
 // 그래서 화면으로 판정: busy 가 3초 넘게 그대로인데 맨 아래에 작업 중 안내가 없고,
@@ -538,11 +582,12 @@ async function screenSaysStopped(meta: SessionMeta, s: SessionStateFile): Promis
   if (s.state !== 'busy' || Date.now() - Date.parse(s.at) < SCREEN_CHECK_MIN_AGE_MS) return false;
   if ((await tmux.paneWidth(meta.tmux).catch(() => 0)) < SCREEN_CHECK_MIN_WIDTH) return false;
   const first = await tmux.capturePane(meta.tmux).catch(() => null);
-  if (first === null || footerShowsBusy(first)) return false;
+  const agent = agy.agentOf(meta);
+  if (first === null || footerShowsBusy(first, agent)) return false;
   await sleep(SCREEN_RECHECK_MS);
   if (readState(stateDir(meta))?.at !== s.at) return false; // 그 사이 훅이 찍음 (Stop 등) → 정상 종료
   const second = await tmux.capturePane(meta.tmux).catch(() => null);
-  return second !== null && !footerShowsBusy(second);
+  return second !== null && !footerShowsBusy(second, agent);
 }
 
 async function applyInterrupt(meta: SessionMeta, s: SessionStateFile | undefined): Promise<SessionStateFile | undefined> {
@@ -560,7 +605,7 @@ async function applyInterrupt(meta: SessionMeta, s: SessionStateFile | undefined
       event: 'Interrupted',
       detail: `${INTERRUPTED_DETAIL}, 응답 전`,
       tool: undefined,
-      // claude 는 응답 전 중단이면 프롬프트를 입력창에 되돌려 놓음. agy 는 입력창을 비움 (실측)
+      // claude 는 응답 전 중단이면 프롬프트를 입력창에 되돌려 놓음. agy·codex 는 입력창을 비움 (실측)
       ...(agy.agentOf(meta) === 'claude' ? { restoredInput: true } : {}),
     };
   } else return s;
@@ -575,11 +620,13 @@ async function applyInterrupt(meta: SessionMeta, s: SessionStateFile | undefined
 
 // agy 는 뜰 때 훅이 없음 (SessionStart 는 첫 입력 때). 그래서 starting 이면 화면을 보고
 // 입력 대기 화면("? for shortcuts")이면 idle(Ready)로 적음. 신뢰 다이얼로그면 그대로 둠
+// codex 도 같음 (실측: SessionStart 는 뜰 때가 아니라 첫 입력 때 한 번. 되살린 뒤에도 첫 입력 전엔 안 옴)
 async function agyStarting(meta: SessionMeta, s: SessionStateFile | undefined): Promise<{ s?: SessionStateFile; trust: boolean }> {
   if (s && s.state !== 'starting') return { s, trust: false };
+  const isCodex = agy.agentOf(meta) === 'codex';
   const screen = await tmux.capturePane(meta.tmux).catch(() => '');
-  if (agy.TRUST_PROMPT_RE.test(screen)) return { s, trust: true };
-  if (!agy.READY_RE.test(agy.lastLines(screen))) return { s, trust: false };
+  if ((isCodex ? codex.TRUST_PROMPT_RE : agy.TRUST_PROMPT_RE).test(screen)) return { s, trust: true };
+  if (!(isCodex ? codex.READY_RE : agy.READY_RE).test((isCodex ? codex : agy).lastLines(screen, isCodex ? 4 : 3))) return { s, trust: false };
   const next: SessionStateFile = { ...(s ?? { claudeSessionId: meta.claudeSessionId }), state: 'idle', at: new Date().toISOString(), event: 'Ready' };
   const dir = stateDir(meta);
   try {
@@ -616,6 +663,22 @@ async function agyDialog(meta: SessionMeta, s: SessionStateFile | undefined): Pr
   return next;
 }
 
+// codex 는 승인 대기를 PermissionRequest 훅이 waiting 으로 알려줌 (hook.ts). 그런데 승인/거부해도 그걸 알리는 훅이 바로는 안 옴
+// (승인하면 명령이 끝나야 PostToolUse, 거부하면 Interrupt). 그래서 waiting 인데 선택창이 사라졌으면 busy 로 되돌림
+async function codexDialog(meta: SessionMeta, s: SessionStateFile | undefined): Promise<SessionStateFile | undefined> {
+  if (!s || s.state !== 'waiting' || s.event !== 'PermissionRequest') return s;
+  if (Date.now() - Date.parse(s.at) < SCREEN_CHECK_MIN_AGE_MS / 3) return s; // 선택창이 막 떴을 때 화면이 아직 안 그려졌을 수 있음
+  const screen = await tmux.capturePane(meta.tmux).catch(() => null);
+  if (screen === null || codex.DIALOG_RE.test(codex.lastLines(screen, 12))) return s;
+  const next: SessionStateFile = { ...s, state: 'busy', event: 'DialogClosed', detail: undefined, at: new Date().toISOString() };
+  try {
+    if (readState(stateDir(meta))?.at === s.at) writeState(stateDir(meta), next);
+  } catch {
+    // 훅 폴더가 사라졌으면 보정값만
+  }
+  return next;
+}
+
 const AGY_READY_TIMEOUT_MS = 60_000;
 
 // agy 를 띄운 뒤 입력을 받을 수 있게 될 때까지 (또는 신뢰 다이얼로그에 걸리거나 죽을 때까지) 기다림
@@ -631,14 +694,17 @@ async function agyReady(name: string): Promise<void> {
 export async function getStatus(name: string): Promise<SessionStatus> {
   const meta = readMeta(name);
   if (!meta) throw new Error(`모르는 세션: ${name}`);
-  const isAgy = agy.agentOf(meta) === 'agy';
+  const agent = agy.agentOf(meta);
+  const isAgy = agent !== 'claude'; // agy·codex: 뜰 때 화면으로 준비 판정
+  const isCodex = agent === 'codex';
   const alive = await tmux.hasSession(meta.tmux);
   let s = alive ? await applyInterrupt(meta, readState(stateDir(meta))) : readState(stateDir(meta));
   let agyTrust = false;
   if (alive && isAgy) {
     ({ s, trust: agyTrust } = await agyStarting(meta, s));
-    s = await agyDialog(meta, s);
+    if (!isCodex) s = await agyDialog(meta, s);
   }
+  if (alive && isCodex) s = await codexDialog(meta, s);
   // 아직 준비 전이면 신뢰 다이얼로그에 걸려 있는지 화면으로 확인 (starting 일 때만 봐서 비용 작음)
   const state = alive ? (s?.state ?? 'starting') : 'ended';
   const trustPrompt = isAgy
@@ -682,6 +748,8 @@ export function transcriptFile(name: string): string | undefined {
     const id = s?.claudeSessionId || meta.claudeSessionId;
     return id ? agy.transcriptPath(id) : s?.transcriptPath;
   }
+  // codex: 훅이 알려준 롤아웃 경로 (날짜 폴더 아래라 ID 만으로 못 구함). /clear 하면 새 파일
+  if (agy.agentOf(meta) === 'codex') return s?.transcriptPath;
   // 훅이 마지막으로 본 claude 세션 ID 기준 (/clear 하면 바뀜)
   const file = transcriptPath(meta.cwd, s?.claudeSessionId ?? meta.claudeSessionId);
   // 예전 방식(세션별 cwd)으로 만든 세션이면 훅이 적어둔 경로로
@@ -857,8 +925,8 @@ export async function mcpReconnect(name: string, queueTimeoutMs = 600_000): Prom
   const meta = readMeta(name);
   if (!meta) throw new Error(`모르는 세션: ${name}`);
   if (!meta.mcp) throw new Error(`카디널 MCP 없이 띄운 세션: ${name}`);
-  // agy 는 stdio 다리(agy-mcp.ts)가 요청마다 서버에 새로 붙어서 (서버가 stateless) 다시 붙일 게 없음
-  if (agy.agentOf(meta) === 'agy') return true;
+  // agy 는 stdio 다리(agy-mcp.ts)가, codex 는 자체 HTTP MCP 클라이언트가 요청마다 서버에 새로 붙어서 (서버가 stateless) 다시 붙일 게 없음
+  if (agy.agentOf(meta) !== 'claude') return true;
   const deadline = Date.now() + queueTimeoutMs;
   return withLock(path.join(stateDir(meta), 'send.lock'), queueTimeoutMs, async () => {
     let st = await getStatus(name);

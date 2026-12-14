@@ -47,6 +47,11 @@ function nextState(e: HookInput): SessionState | undefined {
     }
     case 'SessionEnd':
       return 'ended';
+    // Codex 전용 훅: 승인 대기 / Esc 중단 (Esc 하면 Stop 이 안 옴)
+    case 'PermissionRequest':
+      return 'waiting';
+    case 'Interrupt':
+      return 'idle';
     default:
       return undefined;
   }
@@ -91,11 +96,18 @@ async function main() {
   // 이걸 받아주면 끝난 세션이 계속 busy로 보임. 턴은 항상 UserPromptSubmit으로 시작하니까 idle에선 무시.
   const toolEvent = e.hook_event_name === 'PreToolUse' || e.hook_event_name === 'PostToolUse';
   if (toolEvent && prev?.state !== 'busy' && prev?.state !== 'waiting') return;
+  // Codex: 승인 대기는 무슨 명령인지, 중단은 session.ts 가 phase 'interrupted' 로 보도록 event 를 Interrupted 로
+  const perm = e.hook_event_name === 'PermissionRequest' ? (e.tool_input as any) : undefined;
+  const interrupted = e.hook_event_name === 'Interrupt';
   writeState(dir, {
     state,
     at,
-    event: e.hook_event_name,
-    detail: clip(e.prompt ?? e.message) ?? (state === 'busy' ? prev?.detail : undefined),
+    event: interrupted ? 'Interrupted' : e.hook_event_name,
+    detail: interrupted
+      ? '사람이 중단함 (Esc)'
+      : perm
+        ? `승인 대기: ${clip(String(perm.command ?? perm.description ?? e.tool_name ?? ''))}`
+        : (clip(e.prompt ?? e.message) ?? (state === 'busy' ? prev?.detail : undefined)),
     tool: e.tool_name ?? (state === 'busy' ? prev?.tool : undefined),
     transcriptPath: e.transcript_path ?? prev?.transcriptPath,
     // /clear 하면 claude 세션 ID가 바뀜 → 최신 걸 들고 있어야 트랜스크립트를 제대로 찾음
