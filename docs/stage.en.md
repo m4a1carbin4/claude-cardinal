@@ -34,7 +34,7 @@ Without them the page shows "캐릭터를 못 불러옴" (couldn't load the char
 4. Only replies (`AssistantMessage` text) to stage turns are spoken. Replies to work from elsewhere (web chat tab, channels, MCP) only go to the log on the left. Turn on `다른 곳 대화도 읽기` (read other conversations too) to speak those as well
 5. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
 
-**Right-hand chat panel** (ChatGPT style): status and the `Claude · 아로나` / `agy · 프라나` switch → conversation → a collapsed `설정 · 목소리` (settings · voice) section → the input box, all in one column.
+**Right-hand chat panel** (ChatGPT style): status and the `Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` switch (the codex admin, Codex CLI, has no Spine asset of its own: it reuses the Arona model with a different name and lines) → conversation → a collapsed `설정 · 목소리` (settings · voice) section → the input box, all in one column.
 
 - Your messages are rounded bubbles on the right; admin replies are plain text on the left under the agent's name (code blocks, `inline code` and **bold** are formatted; the name line is skipped when the same agent keeps talking). Failovers, waiting-for-answer and failures are small centered notes.
 - Three dots while the admin works. The input box's bottom row has 🎤, `■ 중단` (only while the admin is busy) and `↑` send. The box grows with the text up to 160 px. The list follows new messages only when you are near the bottom.
