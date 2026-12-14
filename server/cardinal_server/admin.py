@@ -1,7 +1,7 @@
-"""이중화 tmux 관리자 세션(claude + agy) 관리 및 스테이지(/stage) 실시간 연동.
+"""이중화 tmux 관리자 세션(claude + agy + codex) 관리 및 스테이지(/stage) 실시간 연동.
 
 - 기본 관리자 백엔드: tmux (CARDINAL_ADMIN_BACKEND=tmux, 기본값).
-  <base>-claude, <base>-agy 두 tmux 마스터 세션을 같은 작업 폴더(REPO_ROOT)와
+  <base>-claude, <base>-agy, <base>-codex tmux 마스터 세션을 같은 작업 폴더(REPO_ROOT)와
   같은 공유 드라이브 폴더(/sessions/<base>)로 띄우고 /mcp/admin 권한을 부여함.
 - 요청 대상 선택:
   1. 요청에 agent('claude' | 'agy')가 명시되면 그 세션 선택
@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,7 +34,7 @@ from .ingest import Ingestor
 
 log = logging.getLogger("cardinal.admin")
 
-ADMIN_AGENTS: tuple[str, str] = ("claude", "agy")
+ADMIN_AGENTS: tuple[str, ...] = ("claude", "agy", "codex")
 STAGE_MARK = "[스테이지]"
 MAX_HANDOVER_CHARS = 3500
 HISTORY_MD_LIMIT = 40
@@ -215,6 +216,66 @@ def _parse_claude_turns(raw: str) -> list[dict[str, Any]]:
     return turns
 
 
+def _codex_text(item: dict[str, Any]) -> str:
+    return "".join(
+        b.get("text", "") for b in (item.get("content") or []) if isinstance(b, dict) and isinstance(b.get("text"), str)
+    ).strip()
+
+
+def _codex_tool(item: dict[str, Any]) -> str | None:
+    """Codex 롤아웃 item → 도구 이름 (CLI src/codex.ts toolOf 와 같은 규칙)"""
+    t = item.get("type")
+    if t == "McpToolCall":
+        return f"mcp__{item.get('server')}__{item.get('tool')}"
+    if t == "CommandExecution":
+        return "Bash"
+    if t in ("UserMessage", "AgentMessage", "Reasoning", None):
+        return None
+    return str(t)
+
+
+def _parse_codex_turns(raw: str) -> list[dict[str, Any]]:
+    """Codex 롤아웃(event_msg: task_started / item_completed / task_complete / turn_aborted)"""
+    turns: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+    for line in raw.split("\n"):
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("type") != "event_msg":
+            continue
+        p = rec.get("payload") or {}
+        pt = p.get("type")
+        if pt == "task_started":
+            cur = {"prompt": "", "prompt_at": rec.get("timestamp"), "texts": [], "tools": [],
+                   "complete": False, "interrupted": False, "ended_at": None}
+            turns.append(cur)
+        elif pt == "item_completed" and cur is not None:
+            item = p.get("item") or {}
+            if item.get("type") == "UserMessage":
+                if not cur["prompt"]:
+                    cur["prompt"] = _codex_text(item)
+            elif item.get("type") == "AgentMessage":
+                t = _codex_text(item)
+                if t:
+                    cur["texts"].append(t)
+            else:
+                tool = _codex_tool(item)
+                if tool:
+                    cur["tools"].append(tool)
+        elif pt == "task_complete" and cur is not None:
+            cur["complete"] = True
+            cur["ended_at"] = rec.get("timestamp")
+        elif pt == "turn_aborted" and cur is not None:
+            cur["interrupted"] = True
+            cur["complete"] = False
+            cur["ended_at"] = rec.get("timestamp")
+    return turns
+
+
 def read_turns(path: Path | None) -> list[dict[str, Any]]:
     if not path or not path.is_file():
         return []
@@ -229,6 +290,8 @@ def read_turns(path: Path | None) -> list[dict[str, Any]]:
         rec = json.loads(first)
         if isinstance(rec, dict) and "step_index" in rec:
             return _parse_agy_turns(raw)
+        if isinstance(rec, dict) and rec.get("type") == "session_meta" and rec.get("payload"):
+            return _parse_codex_turns(raw)
     except ValueError:
         pass
     return _parse_claude_turns(raw)
@@ -581,11 +644,15 @@ class AdminManager:
             return None
 
     async def ensure_all(self) -> None:
-        """서버 시작 시 claude + agy 이중 관리자 tmux 세션 모두 준비"""
+        """서버 시작 시 claude + agy + codex 관리자 tmux 세션 모두 준비 (codex 는 CLI 가 있을 때만)"""
         if not self.enabled:
             return
         self._ensure_shared_dir()
         for agent in ADMIN_AGENTS:
+            # codex 가 안 깔린 기기에선 건너뜀 (깔려 있으면 claude·agy 와 같이 띄움)
+            if agent == "codex" and not shutil.which("codex"):
+                log.info("codex CLI 없음 → codex 관리자 세션은 안 띄움")
+                continue
             await self.ensure_agent(agent)
         self.on_sessions_changed()
 
@@ -593,7 +660,7 @@ class AdminManager:
 
     def select(self, agent: str, *, clear_exhausted: bool = False) -> dict[str, Any]:
         if agent not in ADMIN_AGENTS:
-            raise ValueError(f"모르는 에이전트: {agent} (claude | agy)")
+            raise ValueError(f"모르는 에이전트: {agent} (claude | agy | codex)")
         self._state["active"] = agent
         self._state["last_used"] = agent
         if clear_exhausted and agent == "claude":
@@ -620,6 +687,7 @@ class AdminManager:
         return last if last in ADMIN_AGENTS else "claude"
 
     def _peer(self, agent: str) -> str:
+        """자동 승계/인수인계의 기본 상대: claude ↔ agy, codex 는 claude (codex 로 가는 건 수동 선택)"""
         return "agy" if agent == "claude" else "claude"
 
     def _build_handover_prompt(
@@ -676,6 +744,10 @@ class AdminManager:
         sid = (state or {}).get("claudeSessionId") or row.get("claude_session_id") or meta.get("claudeSessionId")
         if agent == "agy":
             return agy_transcript_path(sid) if sid else None
+        if agent == "codex":
+            # 롤아웃은 날짜 폴더 아래라 ID 만으로 경로를 못 구함 → 훅이 알려준 경로
+            tp = (state or {}).get("transcriptPath")
+            return Path(tp) if tp else None
         tp = (state or {}).get("transcriptPath") or row.get("transcript_path")
         if tp:
             p = Path(tp)
@@ -1051,7 +1123,7 @@ class AdminManager:
 
     async def manual_handover(self, to_agent: str, reason: str | None = None) -> dict[str, Any]:
         if to_agent not in ADMIN_AGENTS:
-            raise ValueError(f"모르는 에이전트: {to_agent} (claude | agy)")
+            raise ValueError(f"모르는 에이전트: {to_agent} (claude | agy | codex)")
         from_agent = self._peer(to_agent)
         row = await self.ensure_agent(to_agent)
         if not row or not row.get("alive"):

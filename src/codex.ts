@@ -10,7 +10,7 @@
 //  - MCP:  -c 'mcp_servers.cardinal.url=…' (Streamable HTTP 직접 지원 → agy 처럼 stdio 다리가 필요 없음).
 //          헤더 값은 env_http_headers 로 환경변수에서 읽게 해서 키가 명령줄(ps)에 안 보임. 도구 이름은 claude 와 같은 mcp__cardinal__*
 //  - 안내: -c developer_instructions="…" (claude 의 --append-system-prompt 대신)
-//  - 신뢰: -c 'projects."<폴더>".trust_level="trusted"' (이 프로세스에만, config.toml 에 안 저장됨)
+//  - 신뢰: -c 'projects={"<폴더>"={trust_level="trusted"}}' (이 프로세스에만, config.toml 에 안 저장됨. 점이 든 경로 때문에 인라인 테이블)
 //  - 업데이트 안내: -c check_for_update_on_startup=false (안 끄면 뜰 때 "Update now" 선택창이 떠서 Enter 가 설치를 실행해버림)
 import os from 'node:os';
 import path from 'node:path';
@@ -43,7 +43,9 @@ export function configArgs(opts: {
   const set = (kv: string) => c.push('-c', kv);
   set('check_for_update_on_startup=false');
   for (const ev of HOOK_EVENTS) set(`hooks.${ev}=[{hooks=[{type="command",command=${toml(opts.hookCommand)},timeout=10}]}]`);
-  if (opts.trust) set(`projects.${toml(opts.cwd)}.trust_level="trusted"`);
+  // 점이 든 경로(~/.cardinal/…)는 -c 의 점 경로 파서가 따옴표를 무시하고 쪼개서 에러 → projects 를 통째로 인라인 테이블로 줌
+  // (이 프로세스에만 적용. 사용자의 다른 프로젝트 신뢰 설정은 이 세션이 안 쓰니 상관없음)
+  if (opts.trust) set(`projects={${toml(opts.cwd)}={trust_level="trusted"}}`);
   if (opts.instructions) set(`developer_instructions=${toml(opts.instructions)}`);
   if (opts.mcp) {
     set(`mcp_servers.cardinal.url=${toml(opts.mcp.url)}`);

@@ -26,7 +26,7 @@ class Settings:
     drive: Path  # 웹드라이브 (사람·세션이 같이 쓰는 파일 공간, drive.py)
     drive_max_upload: int  # 웹에서 올리는 파일 하나 한도 (바이트)
     admin: str | None  # 관리자 세션 기본 이름 (CARDINAL_ADMIN, 기본 cardinal). None = 끔
-    admin_backend: str  # 관리자 세션 백엔드 (CARDINAL_ADMIN_BACKEND, 기본 tmux = claude+agy 이중화, sdk = 기존 단일 SDK)
+    admin_backend: str  # 관리자 세션 백엔드 (CARDINAL_ADMIN_BACKEND, 기본 tmux = claude+agy+codex 다중화, sdk = 기존 단일 SDK)
     ide_host: str | None  # 웹 UI 의 'VS Code 로 열기'가 SSH 원격으로 열 때 대상 (CARDINAL_IDE_HOST, 예 user@my-mac). None = 이 기기에서 열기
     stage_assets: Path  # 스테이지 페이지(/stage) 캐릭터·배경 파일 (CARDINAL_STAGE_ASSETS). 저장소엔 안 넣음
     # 스테이지 음성 (ZONOS3-Mini, docs/stage.md "목소리")

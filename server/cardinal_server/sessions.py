@@ -17,8 +17,8 @@ from .sdk import SdkError, SdkManager
 
 # CLI(src/session.ts NAME_RE)와 같은 규칙
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
-# tmux 세션 안 에이전트 CLI (src/agy.ts AGENTS 와 같음). claude = Claude Code, agy = Antigravity CLI
-AGENTS = ("claude", "agy")
+# tmux 세션 안 에이전트 CLI (src/agy.ts AGENTS 와 같음). claude = Claude Code, agy = Antigravity CLI, codex = OpenAI Codex CLI
+AGENTS = ("claude", "agy", "codex")
 
 
 class SessionError(Exception):
@@ -72,7 +72,7 @@ class Sessions:
         if agent not in AGENTS:
             raise SessionError(f"모르는 에이전트: {agent} ({' | '.join(AGENTS)})")
         if backend == "sdk" and agent != "claude":
-            raise SessionError("SDK 세션은 claude 만 (agy 는 backend=tmux)")
+            raise SessionError("SDK 세션은 claude 만 (agy·codex 는 backend=tmux)")
         if not NAME_RE.match(name):
             raise SessionError(f"세션 이름 규칙 위반: {name} (영문/숫자/-/_ , 최대 48자)")
         if self.admin_mgr and name in self.admin_mgr.reserved_names():

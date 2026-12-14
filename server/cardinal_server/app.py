@@ -115,17 +115,17 @@ class ActiveVoiceIn(BaseModel):
 
 
 class AdminSelectIn(BaseModel):
-    agent: Literal["claude", "agy"]
+    agent: Literal["claude", "agy", "codex"]
     clear_exhausted: bool = False
 
 
 class AdminHandoverIn(BaseModel):
-    to: Literal["claude", "agy"]
+    to: Literal["claude", "agy", "codex"]
     reason: str | None = None
 
 
 class AdminReviveIn(BaseModel):
-    agent: Literal["claude", "agy"]
+    agent: Literal["claude", "agy", "codex"]
 
 
 class RouteIn(BaseModel):
@@ -203,7 +203,7 @@ class SessionIn(BaseModel):
     args: list[str] = Field(default_factory=list)  # claude 추가 인자 (tmux)
     routes: list[RouteIn] = Field(default_factory=list)
     backend: Literal["tmux", "sdk"] | None = None  # 없으면 서버 기본 (--sdk 면 sdk)
-    agent: Literal["claude", "agy"] = "claude"  # tmux 세션 안 에이전트 CLI (agy = Antigravity CLI). sdk 는 claude 만
+    agent: Literal["claude", "agy", "codex"] = "claude"  # tmux 세션 안 에이전트 CLI (agy = Antigravity CLI, codex = OpenAI Codex CLI). sdk 는 claude 만
     sdk: SdkOptionsIn | None = None
 
 
@@ -317,7 +317,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             admin_mgr_ref[0].on_sessions_changed()
 
     ingestor = Ingestor(settings, db, sessions_changed)
-    # 이중화 tmux 관리자 (claude + agy, 기본). CARDINAL_ADMIN_BACKEND=sdk 면 비활성
+    # 이중화 tmux 관리자 (claude + agy + codex, 기본). CARDINAL_ADMIN_BACKEND=sdk 면 비활성
     admin_mgr = AdminManager(settings, db, cli, ingestor, drive)
     admin_mgr_ref.append(admin_mgr)
     # sdk 세션 기록 정리(지난 서버가 남긴 것)는 SDK 모드가 꺼져 있어도 함. 새로 만들기는 --sdk 일 때만
@@ -350,7 +350,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.gather(*(one(r["name"]) for r in rows))
 
     async def revive_and_ensure_admins() -> None:
-        """재부팅 등으로 tmux 가 없어진 세션을 되살린 뒤, tmux 이중화 관리자(claude + agy)가 살아있게 보장"""
+        """재부팅 등으로 tmux 가 없어진 세션을 되살린 뒤, tmux 이중화 관리자(claude + agy + codex)가 살아있게 보장"""
         await sdk_mgr.wait_serving()
         if os.environ.get("CARDINAL_TMUX_REVIVE", "1") not in ("0", "false"):
             try:
@@ -1024,7 +1024,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.websocket("/ws/stage")
     async def ws_stage(ws: WebSocket):
         """스테이지(/stage) ↔ 관리자 세션 실시간 연결.
-        기본(tmux 이중화): claude + agy 양쪽 tmux 관리자 세션 상태·교차 선택·스트리밍·클로드 소진 시 agy 승계.
+        기본(tmux 이중화): claude + agy + codex tmux 관리자 세션 상태·교차 선택·스트리밍·클로드 소진 시 agy 승계.
         CARDINAL_ADMIN_BACKEND=sdk: 기존 단일 SDK 관리자에 연결."""
         if not await ws_auth(ws):
             return
