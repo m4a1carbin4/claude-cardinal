@@ -75,6 +75,19 @@ Turn on `⊞ 타일` (Tile) in the top bar to split the session view horizontall
 - The right edge tab opens/closes the status menu (live, alive count, SDK, stage, Discord, Slack, token). The dot on the tab shows the live connection.
 - In session detail, the `▾/▸` in the title row folds the folder/info/buttons, and the one in the tab row folds the tab list (only the current tab name stays). Folded by default on mobile; remembered per browser.
 
+### Mobile / PWA terminal enhancements (key bar · touch scroll sync)
+
+When an installed PWA (`display-mode: standalone/fullscreen/minimal-ui`, iOS Home Screen app) or a mobile/touch browser (`pointer: coarse`, mobile UA, iPadOS touch) is detected, the web UI terminal enables the following automatically (hidden on standard desktop browsers):
+
+- **Virtual keyboard viewport sync**: combines `interactive-widget=resizes-content` with `window.visualViewport` height/offset tracking so on Android Chrome, iOS Safari, and PWAs the layout and tmux terminal rows resize cleanly above the on-screen keyboard.
+- **Bottom key-binding bar (directly above the mobile keyboard)**: docked at the bottom of the terminal without stealing focus from xterm's input (so tapping keys never dismisses the mobile keyboard). Can be toggled with the `키바` button in the terminal status row (remembered per browser) and is hidden in spectator (`readonly`) mode.
+  - Primary row: `Esc`, `Tab`, `S-Tab` (Shift+Tab), sticky one-shot `Ctrl` / `Alt` modifiers (applied to the next soft-keyboard or key-bar input), press-and-hold repeatable `↑ ↓ ← →`, `^C`, `↵` (Enter), `⋯` (expand extra keys), and `⌨` (show/hide mobile keyboard).
+  - Extra drawer (`⋯`): common Ctrl shortcuts (`^D`, `^Z`, `^L`, `^R`, `^O`, `^U`, `^W`, `^A`, `^E`), navigation & tmux (`Home`, `End`, `PgUp`, `PgDn`, `^B`, `tmux 스크롤`), hard-to-reach symbols (`/ - | ~ \` \ [ ] { }`), `붙여넣기` (clipboard paste with bracketed-paste support), and terminal font zoom `A-` / `A+` (10–18px, remembered per browser).
+- **Mobile tmux touch-scroll sync**: vertical touch dragging (with momentum/inertia) on the terminal prevents browser pull-to-refresh and synchronizes scrolling with tmux:
+  - When tmux `mouse` is `on` or an inner TUI app (Claude Code, agy, codex, vim, etc.) enables mouse tracking: dispatches synthetic `WheelEvent`s to xterm.js so it sends the exact SGR/X10 wheel escape sequences just like a desktop mouse wheel.
+  - Normal buffer: scrolls xterm.js locally (`scrollLines`).
+  - Default tmux alternate screen with mouse tracking off: dragging down to scroll up automatically enters tmux copy-mode (`Ctrl+B [`) and scrolls line-by-line via `C-Up`/`C-Down`, displaying a live `스크롤 [offset/total] ✕` badge in the status row. Scrolling back down past `[0/N]` exits copy-mode automatically with `q` (mirroring `copy-mode -e`); you can also enter or exit manually via the status-bar button.
+
 ### Session list
 
 Live via `/ws/events`. State dots: idle (green), working (orange, tool name), waiting for approval / for an answer on SDK (red), starting / interrupted by a human (blue), ended (grey). SDK sessions show `SDK` next to the name. "삭제된 것도" also shows DB records of purged sessions (not selectable).
@@ -180,7 +193,8 @@ If the server runs with `CARDINAL_TOKEN`, open the page once with `?token=…` (
 | `web/src/components/MicInput.tsx`, `web/src/asr/*` | voice input: mic recording, Whisper worker, model/language settings |
 | `web/src/components/SessionView.tsx` | session detail, session info, tabs (per backend; terminal loaded on demand), interrupt / restart |
 | `web/src/components/SessionPanels.tsx` | Screen / Send / Result / Hook events / Routes |
-| `web/src/components/TerminalView.tsx` | xterm.js + `/ws/term` |
+| `web/src/components/TerminalView.tsx` | xterm.js + `/ws/term`, mobile touch-scroll sync |
+| `web/src/components/MobileKeyBar.tsx`, `web/src/mobile.ts` | PWA/mobile detection, VisualViewport sync, bottom terminal key-binding bar |
 | `web/src/components/DrivePanel.tsx`, `AttachBar.tsx` | webdrive explorer·editor, request attachments |
 | `web/src/components/BusPanel.tsx` | session channel (session-to-session messages, delivery status, session/thread filters, live) |
 | `web/src/components/ChannelPanel.tsx` | channel events, direct replies, local injection, local reply downloads |

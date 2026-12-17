@@ -177,7 +177,7 @@ Each connection gets its own tmux client. They all show the same session, and an
 It attaches with `tmux attach -r -f ignore-size`. tmux ignores that client's input and leaves its size out of the window-size calculation. The server also drops its input messages.
 
 **Why is there no scrollback?**
-The browser only gets the "current screen" the tmux client draws. Past output lives in the tmux server's pane history. You can scroll it with tmux copy mode (`Ctrl+B [`) from the web, or pull it as text with `GET /api/sessions/<name>/screen?lines=N`.
+The browser only gets the "current screen" the tmux client draws. Past output lives in the tmux server's pane history. You can scroll it with tmux copy mode (`Ctrl+B [`) from the web, or pull it as text with `GET /api/sessions/<name>/screen?lines=N`. In mobile/PWA views, vertical touch dragging on the terminal automatically syncs scrolling: dispatching synthetic `WheelEvent`s (SGR/X10 wheel sequences) when mouse tracking is active, or entering tmux copy-mode (`Ctrl+B [` + `C-Up`/`C-Down`, auto-exiting with `q` at the bottom) when mouse tracking is off.
 
 **Why not just use ttyd?**
 ttyd works on the same principle (pty + WebSocket + xterm.js). Building it ourselves puts the session list, status events, auth and spectator mode in the one Cardinal server.

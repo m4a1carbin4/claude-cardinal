@@ -177,7 +177,7 @@ tmux 단축키(`Ctrl+B` 등)도 똑같이 흘러가니까 웹에서도 tmux 조�
 `tmux attach -r -f ignore-size`로 붙음. tmux가 이 클라이언트 입력을 무시하고, 이 클라이언트 크기는 창 크기 계산에서 빠짐. 서버도 입력 메시지를 버림.
 
 **스크롤백이 안 보이는 이유?**
-브라우저가 받는 건 tmux 클라이언트가 그리는 "현재 화면"뿐. 과거 출력은 tmux 서버의 pane 히스토리에 있음. 웹에서도 tmux copy mode(`Ctrl+B [`)로 올려볼 수 있고, `GET /api/sessions/<이름>/screen?lines=N`으로 텍스트로 뽑을 수도 있음.
+브라우저가 받는 건 tmux 클라이언트가 그리는 "현재 화면"뿐. 과거 출력은 tmux 서버의 pane 히스토리에 있음. 웹에서도 tmux copy mode(`Ctrl+B [`)로 올려볼 수 있고, `GET /api/sessions/<이름>/screen?lines=N`으로 텍스트로 뽑을 수도 있음. 모바일/PWA 뷰에서는 터미널 세로 터치 드래그가 마우스 추적 활성 시 합성 `WheelEvent`(SGR/X10 휠 시퀀스)로, 마우스 추적 꺼짐 시 tmux copy-mode(`Ctrl+B [` + `C-Up`/`C-Down`, 바닥에서 `q` 자동 종료)로 자동 동기화됨.
 
 **왜 ttyd 안 쓰고 직접?**
 ttyd도 원리는 똑같음 (pty + 웹소켓 + xterm.js). 직접 만들면 세션 목록, 상태 이벤트, 인증, 관전 모드를 카디널 서버 하나에 묶을 수 있어서.
