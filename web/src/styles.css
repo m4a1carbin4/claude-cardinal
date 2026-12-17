@@ -199,6 +199,16 @@ a.chip:hover { color: var(--text); border-color: var(--accent); }
   .panel, .channel-panel { padding: 12px 12px; }
 }
 .app { height: 100dvh; }
+html.mobile-env, html.mobile-env body { overscroll-behavior-y: none; }
+.app.mobile-env { height: var(--vv-height, 100dvh); }
+html.kb-open .app.mobile-env {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--vv-top, 0px);
+  height: var(--vv-height, 100dvh);
+}
+html.kb-open .composer { padding-bottom: 6px; }
 
 /* 세션 목록 */
 .session-list { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -301,8 +311,122 @@ td.clip { max-width: 520px; overflow: hidden; text-overflow: ellipsis; }
 
 /* 터미널 */
 .term-wrap { display: flex; flex-direction: column; height: 100%; background: var(--term-bg); }
-.term-status { font-size: 0.78rem; color: #b9b2c4; padding: 4px 10px; display: flex; align-items: center; gap: 6px; }
+.term-status { font-size: 0.78rem; color: #b9b2c4; padding: 4px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-height: 26px; }
+.term-notice { color: #f2b15c; font-size: 0.74rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-mobile-tools { display: flex; align-items: center; gap: 5px; flex: none; }
+.term-tool-btn {
+  padding: 2px 8px;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  border-radius: 6px;
+  border: 1px solid #3c3648;
+  background: #252030;
+  color: #d7d1e0;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.term-tool-btn.active {
+  background: #d7a66f;
+  color: #1a1510;
+  border-color: #d7a66f;
+  font-weight: 600;
+}
 .term { flex: 1; min-height: 0; padding: 4px 8px 8px; overflow: hidden; }
+.term-wrap.mobile-term .term { overscroll-behavior: contain; touch-action: pan-x; }
+
+/* 모바일 / PWA 터미널 하단 키 바인딩 메뉴 (가상 키보드 바로 위) */
+.term-keybar {
+  flex: none;
+  background: #1d1924;
+  border-top: 1px solid #342f40;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html.kb-open .term-keybar { padding-bottom: 5px; }
+.kb-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #2e293a;
+}
+.kb-primary-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.kb-primary-wrap > .kb-row {
+  flex: 1;
+  min-width: 0;
+  padding-right: 6px;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%);
+}
+.kb-pinned {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding-left: 4px;
+  border-left: 1px solid #332d40;
+}
+.kb-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+}
+.kb-row::-webkit-scrollbar { display: none; }
+.kb-sep { width: 1px; height: 22px; background: #383246; flex: none; margin: 0 2px; }
+.kb-size {
+  flex: none;
+  font-size: 0.74rem;
+  color: #a8a0b5;
+  min-width: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.kb-btn {
+  flex: none;
+  min-width: 32px;
+  height: 34px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid #393346;
+  background: #282333;
+  color: #ebe6f0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.kb-btn:hover:not(:disabled) { border-color: #6b6180; }
+.kb-btn:active:not(:disabled) { background: #3a3348; transform: scale(0.96); }
+.kb-btn.arrow { min-width: 30px; padding: 0 5px; font-size: 0.9rem; }
+.kb-btn.sym { min-width: 30px; padding: 0 6px; }
+.kb-btn.accent { color: #f2c994; border-color: #5a4733; background: #2c241e; }
+.kb-btn.danger { color: #ff9a92; border-color: #543234; background: #2f2023; }
+.kb-btn.mod { min-width: 38px; }
+.kb-btn.on {
+  background: #d7a66f;
+  color: #1a1510;
+  border-color: #d7a66f;
+}
+.kb-btn.on:hover:not(:disabled) { border-color: #e4ba89; }
 
 /* 채널 */
 .channel-panel { padding: 14px 18px; overflow: auto; height: 100%; display: flex; flex-direction: column; gap: 10px; }

@@ -9,6 +9,7 @@ import { SessionView } from './components/SessionView';
 import { TileArea } from './components/TileArea';
 import { DRIVE_EVENT, useInterval, useJsonSocket, useMediaQuery, usePersistedBool } from './hooks';
 import { useTiles } from './layout';
+import { useMobileEnv, useVisualViewportSync } from './mobile';
 import type { Health, Session } from './types';
 
 type View = 'sessions' | 'channel' | 'bus' | 'drive';
@@ -43,6 +44,9 @@ export default function App() {
   const [version, setVersion] = useState(0); // 세션 목록이 바뀔 때마다 올라감 → 상세 탭들이 다시 불러옴
   // 좌측 세션 목록 / 우측 상태 메뉴 접기. 좁은 화면(모바일)은 화면 위에 덮어 열고 기본은 닫힘
   const mobile = useMediaQuery('(max-width: 760px)');
+  // PWA 설치 또는 모바일 브라우저 감지 → 가상 키보드(VisualViewport) 높이 동기화
+  const mobileEnv = useMobileEnv();
+  useVisualViewportSync(mobileEnv.active);
   const [navDesk, setNavDesk] = usePersistedBool('cardinal.nav.desk', true);
   const [navMob, setNavMob] = useState(false); // 모바일은 열 때마다 닫힌 채로 시작 (기억 안 함)
   const [statusDesk, setStatusDesk] = usePersistedBool('cardinal.status', false);
@@ -131,7 +135,7 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app${mobileEnv.active ? ' mobile-env' : ''}`}>
       <header className="topbar">
         <div className="brand">
           <img src="/banner.png" alt="" />
