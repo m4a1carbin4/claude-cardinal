@@ -1,7 +1,7 @@
 // 스테이지 음성 관리: 어느 엔진으로 말할지(자동·기기·호스트·끔), 캐릭터 목소리, 대사 줄 생성 큐, 상태·속도 표시
 //
 // 대사가 오면 line(text) 가 바로 PCM 스트림을 돌려주고(감독 큐에 audio 로 들어감), 생성은 뒤에서 차례로 하나씩 돌며
-// 앞 줄이 재생되는 동안 다음 줄을 미리 만듦. 감독이 재생을 멈추면(중단·새 턴) 스트림 cancel → 생성도 abort
+// 앞 줄이 재생되는 동안 다음 줄을 미리 만듦. 감독이 재생을 멈추면(재생 중단·교체) 스트림 cancel → 생성도 abort
 import { currentToken } from '../../api';
 import {
   deviceCapable,
@@ -52,6 +52,12 @@ export const FALLBACK_VOICE: SavedVoice = {
 // 기기 엔진을 불러온 뒤 이 줄로 시험 생성해 실시간보다 넉넉히 빠른지 봄 (auto)
 const BENCH_TEXT = '안녕하세요, 선생님! 오늘도 잘 부탁드려요.';
 const BENCH_MAX_RTF = 0.6;
+// 마지막 답변 중 생성이 끝난 대사만 메모리에 보관한다. 약 95초를 넘거나 중단된 줄은 다시 합성.
+const REPLAY_LIMIT = 16 * 1024 * 1024;
+interface ReplayKey {
+  reply: object;
+  line: object;
+}
 
 function loadMode(): TtsMode {
   try {
@@ -65,6 +71,7 @@ function loadMode(): TtsMode {
 
 interface Job {
   text: string;
+  key?: ReplayKey;
   voice: SavedVoice;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
   abort: AbortController;
@@ -72,6 +79,9 @@ interface Job {
 }
 
 export class TtsManager {
+  private lastReply?: object;
+  private clips = new Map<object, Blob>();
+  private clipBytes = 0;
   state: TtsState = {
     mode: loadMode(),
     active: null,
@@ -233,11 +243,18 @@ export class TtsManager {
   // ---- 대사 생성 ----
 
   /** 대사 한 줄 → 감독에 넘길 오디오 (생성은 뒤에서 차례로). 말할 수 없으면 undefined (글자만) */
-  line(text: string): PcmInput | undefined {
+  line(text: string, key?: ReplayKey): PcmInput | undefined {
+    if (key && this.lastReply !== key.reply) {
+      this.lastReply = key.reply;
+      this.clips.clear();
+      this.clipBytes = 0;
+    }
+    const clip = key && this.clips.get(key.line);
+    if (clip && this.state.mode !== 'off') return { stream: clip.stream(), mimeType: PCM_MIME, prebuffer: 0.02 };
     if (!this.enabled || !text.trim()) return undefined;
     // 이모지·기호만 있는 줄은 읽지 않음
     if (!/[\p{L}\p{N}]/u.test(text)) return undefined;
-    const job: Job = { text, voice: this.voice, controller: null, abort: new AbortController(), cancelled: false };
+    const job: Job = { text, key, voice: this.voice, controller: null, abort: new AbortController(), cancelled: false };
     const stream = new ReadableStream<Uint8Array>({
       start: (c) => {
         job.controller = c;
@@ -322,8 +339,15 @@ export class TtsManager {
   private async run(job: Job) {
     const b = this.backend();
     if (!b) return;
+    let chunks: BlobPart[] = [];
+    let bytes = 0;
     const enqueue = (f32: Float32Array) => {
       if (job.cancelled) return;
+      if (job.key && job.key.reply === this.lastReply) {
+        bytes += f32.byteLength;
+        if (bytes + this.clipBytes <= REPLAY_LIMIT) chunks.push(f32 as Float32Array<ArrayBuffer>);
+        else chunks = [];
+      }
       try {
         job.controller?.enqueue(new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength));
       } catch {
@@ -334,6 +358,10 @@ export class TtsManager {
       try {
         const body = { text: job.text, ...tuningFields(job.voice), ...(await speakerFields(b, job.voice)) };
         const stats = await streamGenerate(b, body, enqueue, job.abort.signal);
+        if (!job.cancelled && chunks.length && job.key && job.key.reply === this.lastReply) {
+          this.clips.set(job.key.line, new Blob(chunks));
+          this.clipBytes += bytes;
+        }
         this.set({ last: { ...stats, backend: b.kind }, error: '' });
         return;
       } catch (e) {

@@ -1,4 +1,4 @@
-// 음성 입력: 마이크 녹음 + 워커(Whisper)로 글자 만들기. 워커는 페이지에 하나만 두고 세션 화면들이 같이 씀
+// 음성 입력: 마이크 녹음 + 최종 전사. 워커는 페이지에 하나만 두고 세션 화면들이 같이 씀
 import { type AsrDevice, type AsrModelKey, type FromWorker, defaultAsrLanguage } from './models';
 
 export interface AsrStatus {
@@ -6,6 +6,7 @@ export interface AsrStatus {
   cpu?: boolean; // 준비된 모델이 CPU 로만 불러온 것인지
   loading?: { model: AsrModelKey; progress: number; loaded: number; total: number };
   ready?: AsrModelKey;
+  temporary?: boolean;
   error?: string;
 }
 
@@ -23,17 +24,25 @@ function setStatus(patch: Partial<AsrStatus>) {
 function getWorker(): Worker {
   if (worker) return worker;
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  worker.onerror = (e) => {
+    const error = new Error(e.message || '음성 워커가 종료됨');
+    worker?.terminate();
+    worker = null;
+    for (const pending of waiting.values()) pending.reject(error);
+    waiting.clear();
+    setStatus({ ready: undefined, loading: undefined, error: error.message });
+  };
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const m = e.data;
     switch (m.type) {
       case 'device':
-        setStatus({ device: m.device });
+        setStatus({ device: m.device, ready: undefined, error: undefined });
         break;
       case 'progress':
         setStatus({ loading: { model: m.model, progress: m.progress, loaded: m.loaded, total: m.total }, error: undefined });
         break;
       case 'ready':
-        setStatus({ ready: m.model, device: m.device, cpu: m.cpu, loading: undefined, error: undefined });
+        setStatus({ ready: m.model, device: m.device, cpu: m.cpu, loading: undefined, temporary: m.temporary, error: undefined });
         break;
       case 'result':
         waiting.get(m.id)?.resolve({ text: m.text, ms: m.ms });
@@ -88,12 +97,19 @@ export async function startRecording(): Promise<Recording> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
   });
-  const rec = new MediaRecorder(stream);
-  const chunks: Blob[] = [];
-  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  const stopped = new Promise<void>((r) => (rec.onstop = () => r()));
-  rec.start();
   const release = () => stream.getTracks().forEach((t) => t.stop());
+  const chunks: Blob[] = [];
+  let rec: MediaRecorder;
+  let stopped: Promise<void>;
+  try {
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    stopped = new Promise<void>((r) => (rec.onstop = () => r()));
+    rec.start();
+  } catch (e) {
+    release();
+    throw e;
+  }
   return {
     async stop() {
       if (rec.state !== 'inactive') rec.stop();
@@ -125,8 +141,9 @@ export interface AsrSettings {
 }
 
 const KEY = 'cardinal.asr';
-export function loadAsrSettings(): AsrSettings {
-  const defaults: AsrSettings = { model: 'turbo', language: defaultAsrLanguage(), autoSend: false, cpuOnly: false };
+export function loadAsrSettings(model: AsrModelKey = 'turbo'): AsrSettings {
+  const language = defaultAsrLanguage();
+  const defaults: AsrSettings = { model: language === 'russian' && model === 'nano' ? 'turbo' : model, language, autoSend: false, cpuOnly: false };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
   } catch {

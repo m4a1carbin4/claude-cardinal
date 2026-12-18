@@ -146,13 +146,13 @@ SDK 세션 상세는 탭이 다름: **대화 · 보내기 · 결과 · 훅 이�
 
 ### 음성 입력 (SDK 대화 탭)
 
-입력창 위 🎤 버튼: 누르면 녹음, 다시 누르면 멈추고 **브라우저 안에서** Whisper(transformers.js `@huggingface/transformers` 4.3.1)로 글자로 바꿔 입력창에 붙임. 서버로는 글자만 감 (음성은 안 나감).
+입력창 위 🎤 버튼: 누르면 녹음, 다시 누르면 멈추고 **브라우저 안에서** 선택한 모델로 글자로 바꿔 입력창에 붙임. 서버로는 글자만 감 (음성은 안 나감).
 
-- 모델 (⚙): Whisper base(빠름) / small / **large-v3-turbo(기본, 정확)**. WebGPU면 GPU로, 없으면 WASM(CPU)으로. **CPU 로만 (WebGPU 안 씀)** 을 켜면 GPU 가 있어도 WASM 으로 (GPU 가 이미지 생성 등으로 꽉 찼을 때, 느리지만 GPU 메모리를 안 씀. 켜고 끄면 불러온 모델을 바로 다시 불러옴). 장치에 맞춰 받는 파일을 고름 (turbo: WebGPU f16이면 q4f16 약 564MB). 처음 한 번 Hugging Face에서 받고 브라우저 캐시에 둠. "미리 받기"로 먼저 받아 둘 수 있고, 녹음하는 동안에도 받음
-- 언어: 기본은 브라우저 언어 (ko-KR → 한국어). "자동"도 있지만 실측으로 한국어 음성을 영어 문장으로 내놓아서 비추천
+- 대화 탭과 [스테이지](stage.md#음성-입력)는 최종 전사 설정을 공유한다. Cohere Transcribe 2.0 Nano INT8(약 520MB, 한국어 지원)와 Parakeet TDT v3 INT8(약 667MB, 유럽 25개 언어 자동, 한국어 미지원)는 기기 CPU에서 실행한다. 실시간 받아쓰기와 말끝 감지는 스테이지에서 설정한다.
+- Whisper 모델은 base(빠름) / small / **large-v3-turbo(기본, 정확)**. WebGPU면 GPU로, 없으면 WASM(CPU)으로. **CPU 로만 (WebGPU 안 씀)** 을 켜면 GPU 가 있어도 WASM 으로 (GPU 가 이미지 생성 등으로 꽉 찼을 때, 느리지만 GPU 메모리를 안 씀. 켜고 끄면 불러온 모델을 바로 다시 불러옴). 장치에 맞춰 받는 파일을 고름 (turbo: WebGPU f16이면 q4f16 약 564MB). 처음 한 번 Hugging Face에서 받고 브라우저 캐시에 둠. "미리 받기"로 먼저 받아 둘 수 있고, 녹음하는 동안에도 받음
+- 기본 언어는 브라우저 언어(ko-KR → 한국어)다. Whisper로 한국어를 인식할 때는 언어를 직접 지정하는 것을 권장한다.
 - "인식되면 바로 보내기": 입력창을 거치지 않고 바로 세션에 보냄
-- 30초 넘는 녹음은 30초씩 겹쳐 잘라 인식, 5분이면 알아서 멈춤
-- 추론은 Web Worker(`web/src/asr/worker.ts`)에서. 화면 번들은 그대로 (워커 약 550KB + onnxruntime WASM 약 27MB는 처음 쓸 때만 받음)
+- 녹음은 최대 5분이다. 긴 녹음은 Whisper에서 30초씩 겹쳐 처리하고 Nano와 TDT에서는 최대 35초 단위로 조용한 곳에서 나눈다. 추론은 Web Worker(`web/src/asr/worker.ts`)에서 실행한다.
 - 마이크는 보안 컨텍스트에서만 열림: `127.0.0.1`/`localhost`나 https. `--host 0.0.0.0`으로 열어 다른 기기에서 http로 들어오면 버튼이 비활성
 - 실측 (이 맥 Chrome, WebGPU f16, macOS `say`로 만든 음성): turbo 한국어 3.7초 → 약 1.0초 "안녕하세요. 오늘 회의 자료를 정리해서 요약해 주세요." (그대로), 영어 2.8초 → 0.95초 (그대로). base는 0.86초, 한국어에 "?"·띄어쓰기 차이 정도. 실제 마이크 녹음 경로(권한 창)는 자동 테스트로 못 해봄
 
@@ -201,7 +201,7 @@ SDK 세션 상세는 탭이 다름: **대화 · 보내기 · 결과 · 훅 이�
 | `web/src/components/CreateSession.tsx` | 새 세션 (백엔드 고르기) |
 | `web/src/components/SdkOptionsFields.tsx` | SDK 옵션 폼 (새 세션, 설정 탭에서 같이 씀), 폼 ↔ 옵션 변환·검사 |
 | `web/src/components/SdkPanels.tsx` | SDK: 대화(실시간, 질문/권한 카드) / MCP / 설정 |
-| `web/src/components/MicInput.tsx`, `web/src/asr/*` | 음성 입력: 마이크 녹음, Whisper 워커, 모델·언어 설정 |
+| `web/src/components/MicInput.tsx`, `web/src/asr/*` | 음성 입력: 마이크 녹음, 전사 워커, 모델·언어 설정 |
 | `web/src/components/SessionView.tsx` | 세션 상세, 세션 정보, 탭 (백엔드마다 다름, 터미널은 필요할 때만 불러옴), 중단·다시 시작 |
 | `web/src/components/SessionPanels.tsx` | 화면 / 보내기 / 결과 / 훅 이벤트 / 라우트 |
 | `web/src/components/TerminalView.tsx` | xterm.js + `/ws/term`, 모바일 터치 스크롤 동기화 |

@@ -1,17 +1,17 @@
 // 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)를 이중화 관리자 세션에 붙임 (docs/stage.md).
 // claude 관리자 → 아로나, agy 관리자 → 프라나 (동일 스테이지 템플릿에서 모델·모션 데이터만 교체)
 import { ApiError, api, currentToken, wsUrl } from '../api';
-import { BackgroundLayer, CharacterStage, SpineRenderer, type CharacterDef, type SpineModel } from '../stage';
+import { BackgroundLayer, CharacterStage, SpineRenderer, unlockAudio, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
 import { createActivity } from './activity';
 import { createChat } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
-import { lastEmotion, toLines } from './lines';
-import { mountMic, setReplying } from './mic';
+import { ReplyHistory, type Line } from './lines';
+import { mountMic, setPlayback, setReplying } from './mic';
 import { pranaCharacter, pranaEmotion, pranaModel } from './prana';
 import { TtsManager } from './tts/manager';
 import { mountTts } from './tts/panel';
-import { stagePlayer } from './tts/player';
+import { stagePlayer, type PcmInput } from './tts/player';
 import './stage.css';
 
 // 관리자가 스테이지에서 온 말인지 알아보는 표시 (관리자 프롬프트에 같은 말이 있음)
@@ -73,6 +73,8 @@ const log = $<HTMLDivElement>('log');
 const form = $<HTMLFormElement>('say');
 const input = $<HTMLTextAreaElement>('say-text');
 const stopBtn = $<HTMLButtonElement>('stop');
+const stopPlayback = $<HTMLButtonElement>('stop-playback');
+const replayLast = $<HTMLButtonElement>('replay-last');
 const readAll = $<HTMLInputElement>('read-all');
 const soundBox = $<HTMLInputElement>('sound');
 const chatLink = $<HTMLAnchorElement>('chat-link');
@@ -172,14 +174,25 @@ let stage: CharacterStage | null = null;
 let mountedAgent: AdminAgent | null = null;
 let stageReady: Promise<void> = Promise.resolve();
 let speechGen = 0; // hush/교체 시 이전 대기 대사 무효화
-let suppressNextTurnHush = false;
+let waiting = 0; // 캐릭터 준비를 기다리는 대사
+const replies = new ReplyHistory();
 let activity: ReturnType<typeof createActivity> | null = null;
+
+function updatePlaybackButtons() {
+  const busy = waiting > 0 || !!stage?.agent.busy;
+  stopPlayback.hidden = !busy;
+  replayLast.hidden = busy;
+  replayLast.disabled = busy || !replies.last.length;
+}
 
 /** 말 끊기: 지금 대사와 기다리는 대사, 생성 중인 음성까지 */
 function hush() {
   speechGen += 1;
+  waiting = 0;
   stage?.agent.interrupt();
   tts.stopAll();
+  setPlayback(false);
+  updatePlaybackButtons();
 }
 
 function switchCharacter(agent: AdminAgent) {
@@ -199,6 +212,15 @@ function switchCharacter(agent: AdminAgent) {
     agent: { player: stagePlayer, emotions: profile.emotions },
   });
   stage = nextStage;
+  nextStage.agent.on('start', ({ event }) => {
+    if (stage === nextStage) setPlayback(!!event.audio);
+  });
+  nextStage.agent.on('busy', (busy) => {
+    if (stage !== nextStage) return;
+    if (!busy) setPlayback(false);
+    updatePlaybackButtons();
+  });
+  updatePlaybackButtons();
 
   const anchor = $('stage').querySelector<HTMLElement>('.ba-stage__character')!;
   if (!activity) {
@@ -217,17 +239,33 @@ function switchCharacter(agent: AdminAgent) {
 }
 
 /** 대사 한 줄: 캐릭터 전환 중이면 준비된 뒤 재생, 말할 수 있으면 음성도 같이 */
-async function say(text: string, emotion: number | null) {
+async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[] }) {
+  const { text, emotion } = line;
+  const { preview, reply } = options ?? {};
   const gen = speechGen;
+  waiting++;
+  updatePlaybackButtons();
   await stageReady;
-  if (gen !== speechGen || !stage) return;
-  const audio = tts.line(text);
-  return stage.agent.play({ text, emotion, audio, holdMs: audio ? TTS_HOLD_MS : undefined });
+  if (gen !== speechGen || !stage) {
+    await preview?.stream.cancel().catch(() => {});
+    return;
+  }
+  waiting--;
+  const audio = preview ?? tts.line(text, reply && { reply, line });
+  const result = await stage.agent.play({ text, emotion, audio, holdMs: audio ? TTS_HOLD_MS : undefined });
+  if (result.interrupted && preview && !preview.stream.locked) await preview.stream.cancel().catch(() => {});
 }
 
-mountTts($('tts'), tts, (text, audio) => {
+mountTts($('tts'), tts, (text, audio) => void say({ text, emotion: null }, { preview: audio }));
+
+stopPlayback.addEventListener('click', () => {
+  replies.stop();
   hush();
-  void stageReady.then(() => stage?.agent.play({ text, audio, holdMs: TTS_HOLD_MS }));
+});
+replayLast.addEventListener('click', () => {
+  if (replayLast.disabled) return;
+  void unlockAudio().catch(() => {});
+  for (const line of replies.last) void say(line, { reply: replies.last });
 });
 
 // ---- 관리자 세션 연결 (/ws/stage: tmux 다중화 claude+agy+codex 또는 레거시 SDK) ----
@@ -248,7 +286,6 @@ let activeAgent: AdminAgent = 'claude';
 let agentsInfo: Record<AdminAgent, AgentInfo> | null = null;
 let historyLoaded = false;
 let ourTurn = false; // 지금 도는 턴이 스테이지에서 보낸 것인지
-let emotion: number | null = null; // 이번 턴 표정 (문단마다 [emo:NN] 으로 바뀜)
 
 function dotClass(info: AgentInfo | undefined): string {
   if (!info || !info.alive) return 'dot off';
@@ -288,9 +325,8 @@ function renderAdminBar() {
 }
 
 function speak(text: string) {
-  const lines = toLines(text, emotion);
-  emotion = lastEmotion(lines, emotion);
-  for (const l of lines) void say(l.text, l.emotion);
+  for (const line of replies.append(text)) void say(line, { reply: replies.last });
+  updatePlaybackButtons();
 }
 
 const agentLabel = (a: string | undefined) => (isAdminAgent(a) ? PROFILES[a].character.name : (a ?? '관리자'));
@@ -322,9 +358,13 @@ function loadHistoryOnce(items: any[] | undefined) {
     } else if (e.kind === 'turn') {
       if (e.prompt) note('me', String(e.prompt).replace(MARK, '').trim());
       const clean = String(e.reply || '').replace(/\[emo:\d{1,2}\]\s*/g, '').trim();
-      if (clean) note('admin', clean, agentLabel(e.agent));
+      if (clean) {
+        note('admin', clean, agentLabel(e.agent));
+        replies.append(String(e.reply));
+      }
     }
   }
+  updatePlaybackButtons();
 }
 
 function onMessage(m: any) {
@@ -343,15 +383,11 @@ function onMessage(m: any) {
         switchCharacter(activeAgent);
         renderAdminBar();
       }
-      // 스테이지에서 새로 말을 걸었으면 하던 말은 끊음 (직전 승계 안내는 유지)
-      if (ourTurn) {
-        if (suppressNextTurnHush) suppressNextTurnHush = false;
-        else hush();
-      }
-      emotion = null;
+      replies.begin();
       setReplying(ourTurn); // 호출어: 스테이지 턴이 도는 동안과 끝난 뒤 잠깐은 이름 없이 받음
       break;
     case 'turn':
+      replies.finish();
       ourTurn = false;
       setReplying(false);
       break;
@@ -364,13 +400,12 @@ function onMessage(m: any) {
       switchCharacter(to);
       renderAdminBar();
       if (m.prompt) {
-        suppressNextTurnHush = true;
-        void say(
-          from === 'claude' && to === 'agy'
+        void say({
+          text: from === 'claude' && to === 'agy'
             ? '클로드 사용량이 소진되어 프라나가 이어서 처리하겠습니다.'
             : `${PROFILES[to].character.name}가 작업을 이어받겠습니다.`,
-          4,
-        );
+          emotion: 4,
+        });
       }
       break;
     }
@@ -422,6 +457,8 @@ function connectStage() {
     };
     sock.onclose = (e) => {
       ws = null;
+      ourTurn = false;
+      replies.finish();
       setReplying(false);
       activity?.update({ alive: false });
       setStatus('off', e.code === 4401 ? '토큰 필요 (메인 화면에서 입력)' : '연결 끊김 · 다시 붙는 중');
@@ -448,7 +485,6 @@ function sendText(text: string): boolean {
     note('sys', '관리자에 안 붙어 있어요');
     return false;
   }
-  hush();
   const payload =
     mode === 'tmux'
       ? { type: 'send', text, agent: activeAgent }
@@ -501,11 +537,7 @@ mountMic($('mic'), (text, send) => {
   // 호출어: 이름만 불렀을 때 대답 (관리자에겐 안 보냄)
   const list = PROFILES[activeAgent].wakeReplies;
   const reply = list[Math.floor(Math.random() * list.length)];
-  hush();
-  void say(reply.text, reply.emotion);
-}, () => {
-  // 사람이 말하기 시작하면 캐릭터는 말을 멈춤 (끼어들기)
-  if (stage?.agent.busy) hush();
+  void say(reply);
 });
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -514,10 +546,7 @@ input.addEventListener('keydown', (e) => {
   }
 });
 stopBtn.addEventListener('click', () => {
-  hush();
-  if (ws?.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'interrupt', id: `st${Date.now().toString(36)}`, ...(mode === 'tmux' ? { agent: activeAgent } : {}) }));
-  }
+  sendWs({ type: 'interrupt', ...(mode === 'tmux' ? { agent: activeAgent } : {}) });
 });
 
 api.health().then(

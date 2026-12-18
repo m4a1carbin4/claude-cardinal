@@ -137,8 +137,9 @@ export class AgentDirector extends Emitter<AgentDirectorEvents> {
       if (!event.text || !dialogue) return audioDone;
       // Pace typing to the audio when its length is known quickly; otherwise use the default speed.
       const seconds = playback
-        ? await Promise.race([playback.duration, new Promise<null>((r) => setTimeout(() => r(null), 300))])
+        ? await Promise.race([playback.duration, stopped, new Promise<null>((r) => setTimeout(() => r(null), 300))])
         : null;
+      if (seconds === 'stopped') return;
       const cps = seconds ? Math.min(60, Math.max(8, Array.from(event.text).length / (seconds * 0.85))) : undefined;
       await dialogue.say(
         { text: event.text, speaker: event.speaker },

@@ -135,13 +135,13 @@ The settings form is filled with the values the server redacted (`***` in `env` 
 
 ### Voice input (SDK conversation tab)
 
-The 🎤 button above the input box: click to record, click again to stop. The audio is turned into text **inside the browser** with Whisper (transformers.js `@huggingface/transformers` 4.3.1) and appended to the input box. Only the text goes to the server, never the audio.
+The 🎤 button above the input box: click to record, click again to stop. The audio is turned into text **inside the browser** with the selected model and appended to the input box. Only the text goes to the server, never the audio.
 
-- Model (⚙): Whisper base (fast) / small / **large-v3-turbo (default, accurate)**. Uses WebGPU when available, WASM (CPU) otherwise; **CPU 로만 (WebGPU 안 씀)** forces WASM even with a GPU (for when the GPU is full with other work: slower, but uses no GPU memory; toggling reloads the model right away), and picks files to match (turbo on WebGPU f16: q4f16, about 564MB). Downloaded once from Hugging Face and kept in the browser cache. "미리 받기" downloads ahead of time; it also downloads while you record
-- Language: defaults to the browser language (ko-KR → Korean). "Auto" exists but in testing it turned Korean speech into an English sentence, so it's not recommended
+- The chat tab and [Stage](stage.en.md#voice-input) share final transcription settings. Cohere Transcribe 2.0 Nano INT8 (about 520 MB, supports Korean) and Parakeet TDT v3 INT8 (about 667 MB, 25 European languages, no Korean) run on the device CPU. Stage has separate live caption and turn detection settings.
+- Whisper models include base (fast) / small / **large-v3-turbo (default, accurate)**. Uses WebGPU when available, WASM (CPU) otherwise; **CPU 로만 (WebGPU 안 씀)** forces WASM even with a GPU (for when the GPU is full with other work: slower, but uses no GPU memory; toggling reloads the model right away), and picks files to match (turbo on WebGPU f16: q4f16, about 564MB). Downloaded once from Hugging Face and kept in the browser cache. "미리 받기" downloads ahead of time; it also downloads while you record
+- The default language follows the browser locale. For Korean with Whisper, select Korean explicitly.
 - "인식되면 바로 보내기" (send on recognition): skip the input box and send to the session directly
-- Recordings over 30s are recognized in overlapping 30s chunks; recording stops itself at 5 minutes
-- Inference runs in a Web Worker (`web/src/asr/worker.ts`). The main bundle is unchanged (the ~550KB worker and ~27MB onnxruntime WASM load only on first use)
+- Recording stops after five minutes. Whisper uses overlapping 30 s chunks. Nano and TDT split at quiet points in clips of up to 35 s. Inference runs in a Web Worker (`web/src/asr/worker.ts`).
 - The mic only opens in a secure context: `127.0.0.1`/`localhost` or https. Opened with `--host 0.0.0.0` and visited over http from another device, the button is disabled
 - Measured (this Mac, Chrome, WebGPU f16, speech generated with macOS `say`): turbo Korean 3.7s → about 1.0s, exact ("안녕하세요. 오늘 회의 자료를 정리해서 요약해 주세요."); English 2.8s → 0.95s, exact. base: 0.86s, Korean differing only in a "?" and spacing. The real mic recording path (permission prompt) couldn't be covered by automated testing
 
@@ -190,7 +190,7 @@ If the server runs with `CARDINAL_TOKEN`, open the page once with `?token=…` (
 | `web/src/components/CreateSession.tsx` | new session (backend choice) |
 | `web/src/components/SdkOptionsFields.tsx` | SDK options form (shared by new session and settings tab), form ↔ options conversion and checks |
 | `web/src/components/SdkPanels.tsx` | SDK: conversation (live, question/permission cards) / MCP / settings |
-| `web/src/components/MicInput.tsx`, `web/src/asr/*` | voice input: mic recording, Whisper worker, model/language settings |
+| `web/src/components/MicInput.tsx`, `web/src/asr/*` | voice input: mic recording, transcription worker, model/language settings |
 | `web/src/components/SessionView.tsx` | session detail, session info, tabs (per backend; terminal loaded on demand), interrupt / restart |
 | `web/src/components/SessionPanels.tsx` | Screen / Send / Result / Hook events / Routes |
 | `web/src/components/TerminalView.tsx` | xterm.js + `/ws/term`, mobile touch-scroll sync |

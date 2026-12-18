@@ -10,7 +10,8 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      // 음성 모델 등 다른 캐시는 앱 업데이트 후에도 유지
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('cardinal-shell-') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

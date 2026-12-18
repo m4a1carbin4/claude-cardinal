@@ -45,6 +45,7 @@ body.chat-open #stage {
 .st-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   font-weight: 600;
 }
@@ -320,7 +321,8 @@ body.chat-open .st-say {
   gap: 6px;
 }
 .st-say-bar .st-send,
-.st-say-bar .st-stop {
+.st-stop,
+.st-replay {
   flex: none;
   height: 32px;
   border: 0;
@@ -339,29 +341,52 @@ body.chat-open .st-say {
 .st-say-bar .st-send:hover {
   background: #2f5fd0;
 }
-.st-say-bar .st-stop {
-  padding: 0 12px;
+.st-stop,
+.st-replay {
+  padding: 0 10px;
   background: #fbe7e5;
   color: #b3261e;
   font-size: 12px;
   font-weight: 600;
 }
-.st-say-bar .st-stop[hidden] {
+.st-replay {
+  background: #eaf0ff;
+  color: #284d9e;
+}
+.st-replay:disabled {
+  background: #f4f6fb;
+  color: #70798c;
+  cursor: default;
+}
+.st-stop[hidden],
+.st-replay[hidden] {
   display: none;
 }
 
 /* 음성 입력 (voice.tsx). 버튼 줄은 입력줄에 (라벨 길이만큼 넓어짐), 설정·안내는 그 위로 떠서 쌓임 */
 .st-mic {
   position: relative;
+  min-width: 0;
+}
+.st-mic .mic > .row .mic-btn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-mic .mic > .row .ghost {
   flex: none;
 }
 .st-mic .mic-pop {
   position: absolute;
   left: 0;
-  bottom: calc(100% + 6px);
+  bottom: calc(var(--say-h, 80px) - 2px);
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: calc(100dvh - var(--say-h, 80px) - 40px - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgb(20 32 58 / 16%);
 }
 .st-mic .row {
   display: flex;
@@ -435,16 +460,50 @@ body.chat-open .st-say {
   color: #1d2b45;
 }
 .st-mic .mic-pop > * {
-  width: min(420px, calc(100vw - 32px));
+  width: min(420px, calc(100vw - 38px));
   box-sizing: border-box;
-  padding: 6px 10px;
+  padding: 8px 12px;
+  flex: none;
+  overflow-wrap: anywhere;
   border-radius: 10px;
   background: rgb(255 255 255 / 0.95);
   color: #1d2b45;
 }
 .st-mic .mic-settings {
   display: grid;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.st-mic .mic-settings select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid #c9d1e4;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.st-mic .mic-settings .muted {
+  color: #4b5873;
+}
+.st-mic .mic-final {
+  border-top: 1px solid #dde2ef;
+  padding-top: 8px;
+  font-weight: 600;
+}
+.st-mic .mic-partial {
+  line-height: 1.55;
+  font-size: 14px;
+  background: #f3f7ff;
+}
+.st-mic .mic-partial span {
+  display: block;
+  color: #2f5fd0;
+  font-size: 11px;
+  font-weight: 600;
 }
 .st-mic .mic-settings label {
   display: flex;

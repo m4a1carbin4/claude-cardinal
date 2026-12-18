@@ -39,7 +39,7 @@ function pack(text: string, max: number): string[] {
   return out;
 }
 
-export function toLines(md: string, emotion: number | null = null, max = 160): Line[] {
+function parseLines(md: string, emotion: number | null, max = 160) {
   const lines: Line[] = [];
   const body = md.replace(/```[\s\S]*?(```|$)/g, '\n\n(코드는 대화 탭에서 봐 주세요)\n\n');
   for (const para of body.split(/\n\s*\n/)) {
@@ -53,10 +53,49 @@ export function toLines(md: string, emotion: number | null = null, max = 160): L
       .map(plain)
       .filter(Boolean)
       .join('\n');
+    if (!text) continue;
     for (const t of pack(text, max)) lines.push({ text: t, emotion });
   }
-  return lines;
+  return { lines, emotion };
 }
 
-// 이전 답이 남긴 마지막 표정 (다음 메시지로 이어줌)
-export const lastEmotion = (lines: Line[], fallback: number | null) => (lines.length ? lines[lines.length - 1].emotion : fallback);
+export function toLines(md: string, emotion: number | null = null, max = 160): Line[] {
+  return parseLines(md, emotion, max).lines;
+}
+
+// 한 답변이 여러 message 로 올 수 있다. 재생을 중단해도 나머지 대사는 다시 듣기에 포함한다.
+export class ReplyHistory {
+  last: Line[] = [];
+  private current?: Line[];
+  private emotion: number | null = null;
+  private muted = false;
+
+  begin() {
+    this.current = [];
+    this.emotion = null;
+    this.muted = false;
+  }
+
+  append(text: string) {
+    const reply = this.current ?? [];
+    const { lines, emotion } = parseLines(text, this.emotion);
+    // 표정 태그 하나만 먼저 도착할 수 있다. 새 대사를 받기 전에는 마지막 답변을 덮지 않는다.
+    if (this.current) this.emotion = emotion;
+    if (lines.length) {
+      reply.push(...lines);
+      this.last = reply;
+    }
+    return this.muted ? [] : lines;
+  }
+
+  stop() {
+    // 직전 답변을 듣는 동안 다음 요청이 시작됐으면 그 요청의 첫 대사까지 막지 않는다.
+    if (this.current?.length) this.muted = true;
+  }
+
+  finish() {
+    this.current = undefined;
+    this.emotion = null;
+    this.muted = false;
+  }
+}

@@ -1,7 +1,7 @@
-// 브라우저 안 음성 인식(Whisper, transformers.js) 모델 목록. 워커와 화면이 같이 씀
+// 브라우저 안 음성 인식 모델 목록. 워커와 화면이 같이 씀
 import type { DataType } from '@huggingface/transformers';
 
-export type AsrModelKey = 'base' | 'small' | 'turbo';
+export type AsrModelKey = 'base' | 'small' | 'turbo' | 'nano' | 'tdt';
 export type AsrDevice = 'webgpu-f16' | 'webgpu' | 'wasm';
 
 type Dtype = DataType | Record<string, DataType>;
@@ -10,8 +10,8 @@ export interface AsrModel {
   key: AsrModelKey;
   id: string;
   label: string;
-  // 장치마다 받을 파일 (onnx-community 저장소에 있는 것만). 크기는 실측 (MB, encoder + decoder_merged)
-  dtype: Record<AsrDevice, Dtype>;
+  // Whisper 용 transformers.js 파일. Nano 와 TDT 는 전용 INT8 그래프를 사용한다.
+  dtype?: Record<AsrDevice, Dtype>;
   size: Record<AsrDevice, number>;
 }
 
@@ -49,16 +49,31 @@ export const ASR_MODELS: AsrModel[] = [
     },
     size: { 'webgpu-f16': 564, webgpu: 759, wasm: 1085 },
   },
+  {
+    key: 'nano',
+    id: 'investguy/cohere-transcribe-2.0-nano-int8-onnx',
+    label: 'Cohere Transcribe 2.0 Nano · INT8',
+    size: { 'webgpu-f16': 520, webgpu: 520, wasm: 520 },
+  },
+  {
+    key: 'tdt',
+    id: 'istupakov/parakeet-tdt-0.6b-v3-onnx',
+    label: 'Parakeet TDT 0.6B v3 · 유럽어 전용',
+    size: { 'webgpu-f16': 667, webgpu: 667, wasm: 667 },
+  },
 ];
 
-// 브라우저 언어(navigator.language) → Whisper 언어 이름. 목록에 없으면 영어
+export const NANO_LANGUAGE: Record<string, string> = {
+  korean: 'ko', english: 'en', japanese: 'ja', chinese: 'zh', spanish: 'es',
+  french: 'fr', german: 'de', vietnamese: 'vi', arabic: 'ar', greek: 'el',
+  italian: 'it', dutch: 'nl', polish: 'pl', portuguese: 'pt',
+};
+
+// 브라우저 언어(navigator.language) → 기존 설정에 쓰는 영어 이름
 export function defaultAsrLanguage(): string {
   const code = (navigator.language || 'en').slice(0, 2).toLowerCase();
-  const byCode: Record<string, string> = {
-    ko: 'korean', en: 'english', ja: 'japanese', zh: 'chinese', es: 'spanish',
-    fr: 'french', de: 'german', ru: 'russian', vi: 'vietnamese',
-  };
-  return byCode[code] ?? 'english';
+  if (code === 'ru') return 'russian';
+  return Object.keys(NANO_LANGUAGE).find((key) => NANO_LANGUAGE[key] === code) ?? 'english';
 }
 
 export const modelOf = (key: AsrModelKey) => ASR_MODELS.find((m) => m.key === key) ?? ASR_MODELS[0];
@@ -76,6 +91,12 @@ export const ASR_LANGUAGES: { id: string; label: string }[] = [
   { id: 'german', label: 'Deutsch' },
   { id: 'russian', label: 'Русский' },
   { id: 'vietnamese', label: 'Tiếng Việt' },
+  { id: 'arabic', label: 'العربية' },
+  { id: 'greek', label: 'Ελληνικά' },
+  { id: 'italian', label: 'Italiano' },
+  { id: 'dutch', label: 'Nederlands' },
+  { id: 'polish', label: 'Polski' },
+  { id: 'portuguese', label: 'Português' },
 ];
 
 // 워커 ↔ 화면 메시지
@@ -86,6 +107,6 @@ export type ToWorker =
 export type FromWorker =
   | { type: 'device'; device: AsrDevice }
   | { type: 'progress'; model: AsrModelKey; progress: number; loaded: number; total: number }
-  | { type: 'ready'; model: AsrModelKey; device: AsrDevice; cpu: boolean }
+  | { type: 'ready'; model: AsrModelKey; device: AsrDevice; cpu: boolean; temporary?: boolean }
   | { type: 'result'; id: number; text: string; ms: number }
   | { type: 'error'; id?: number; message: string };

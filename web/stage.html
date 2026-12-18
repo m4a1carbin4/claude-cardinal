@@ -22,6 +22,7 @@
         <span id="status-dot" class="dot off"></span>
         <span id="status-text">연결 중…</span>
         <span class="st-spacer"></span>
+        <button id="stop" type="button" class="st-stop" hidden title="진행 중인 관리자 작업을 취소합니다">작업 중단</button>
         <a id="chat-link" href="/">카디널</a>
       </div>
       <div id="admin-bar" class="st-admin" hidden>
@@ -49,13 +50,14 @@
         </label>
       </details>
     </aside>
-    <!-- 입력창: 패널과 상관없이 늘 캐릭터 무대 아래에 떠 있음 (마이크 · 중단 · 보내기) -->
+    <!-- 입력창: 대화 패널을 접어도 재생을 제어할 수 있음 -->
     <form id="say" class="st-say">
       <textarea id="say-text" rows="1" placeholder="관리자에게 메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
       <div class="st-say-bar">
         <div id="mic" class="st-mic"></div>
         <span class="st-spacer"></span>
-        <button id="stop" type="button" class="st-stop" hidden title="말풍선 멈추고 관리자 턴 중단">■ 중단</button>
+        <button id="stop-playback" type="button" class="st-stop" hidden title="현재 답변 재생만 멈춥니다. 관리자 작업은 계속됩니다.">■ 재생 중단</button>
+        <button id="replay-last" type="button" class="st-replay" disabled title="마지막 답변 다시 재생" aria-label="마지막 답변 다시 재생">↻ 다시 재생</button>
         <button type="submit" class="st-send" title="보내기 (Enter)" aria-label="보내기">↑</button>
       </div>
     </form>

@@ -8,6 +8,8 @@ const allowedHosts = (process.env.CARDINAL_WEB_HOSTS ?? '').split(',').map((h) =
 
 export default defineConfig({
   plugins: [react()],
+  // 워커 전용 의존성을 처음 마이크를 켤 때 발견하면 Vite가 녹음 도중 페이지를 새로 고친다.
+  optimizeDeps: { include: ['@huggingface/transformers', 'onnxruntime-web/webgpu', 'fft.js'] },
   server: {
     allowedHosts,
     proxy: {

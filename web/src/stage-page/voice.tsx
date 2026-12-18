@@ -12,18 +12,24 @@ import {
   transcribe,
 } from '../asr/client';
 import { VoiceListener, listenSupported } from '../asr/listen';
+import { type LiveModel } from '../asr/live.worker';
+import { LiveInput, type LiveStatus, streamFor } from '../asr/live';
+import { audioContext } from '../stage/agent/audio';
 import { AsrOptions } from '../components/MicInput';
 import { stripWake } from './wake';
 
-// 스테이지 음성 입력. 글자로 바꾸는 건 대화 탭과 같은 브라우저 안 Whisper (설정 공유), 받는 방식만 셋:
+// 스테이지 음성 입력. 글자로 바꾸는 건 대화 탭과 같은 기기 내 최종 전사 엔진 (설정 공유), 받는 방식만 셋:
 //  버튼      누르면 녹음 시작, 다시 누르면 끝 (대화 탭 MicInput 과 같음, "인식되면 바로 보내기" 따름)
 //  누르는 동안  버튼이나 Space 를 누르고 있는 동안만 들음, 떼면 바로 보냄
-//  계속 듣기   켜 두면 말할 때마다 알아서 끊어서 보냄 (말 끝은 멈춘 길이로 판단).
+//  계속 듣기   켜 두면 말할 때마다 알아서 끊어서 보냄.
 //            호출어를 켜면 이름("아로나, …")으로 시작하는 말만 보냄 (ming-voice 의 wake word 처럼)
 type Mode = 'click' | 'ptt' | 'vad';
 
 interface VoiceSettings {
   mode: Mode;
+  partial: boolean;
+  tdtPartial: boolean;
+  smart: boolean;
   endMs: number;
   sensitivity: number;
   wake: boolean; // 계속 듣기: 이름을 부를 때만 보냄
@@ -32,13 +38,29 @@ interface VoiceSettings {
 }
 
 const KEY = 'cardinal.stage.voice';
-const DEFAULTS: VoiceSettings = { mode: 'click', endMs: 800, sensitivity: 0.5, wake: false, wakeWord: '아로나', followS: 8 };
+const DEFAULTS: VoiceSettings = { mode: 'click', partial: true, tdtPartial: false, smart: true, endMs: 800, sensitivity: 0.5, wake: false, wakeWord: '아로나', followS: 8 };
 const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: 'click', label: '버튼', hint: '🎤 를 누르면 녹음, 다시 누르면 끝' },
   { id: 'ptt', label: '누르는 동안', hint: '🎤 나 Space 를 누르고 있는 동안만 듣고, 떼면 바로 보냄' },
-  { id: 'vad', label: '계속 듣기', hint: '켜 두면 말할 때마다 끊어서 바로 보냄 (M 으로 켜고 끄기). 마이크는 켜져 있는 동안 계속 열려 있음' },
+  { id: 'vad', label: '계속 듣기', hint: '켜 두면 말할 때마다 끊어서 바로 보냄 (M 으로 켜고 끄기). 답변 재생 중에는 쉬고 끝나면 다시 듣습니다.' },
 ];
 const PTT_IDLE_CLOSE_MS = 60_000; // 누르는 동안: 이만큼 안 쓰면 마이크를 닫음 (다음에 누를 때 다시 엶)
+
+// TDT 가 최종 언어를 자동 감지해도 영어 실시간 받아쓰기는 따로 켤 수 있다.
+const liveLanguage = (settings: AsrSettings) => settings.model === 'tdt' ? 'en' : streamFor(settings.language);
+const partialKey = (settings: AsrSettings) => settings.model === 'tdt' ? 'tdtPartial' : 'partial';
+
+const MODEL_MB: Record<LiveModel, number> = { ko: 73, en: 194, turn: 9 };
+function liveModels(vs: VoiceSettings, settings: AsrSettings) {
+  const stream = vs[partialKey(settings)] && listenSupported() ? liveLanguage(settings) : undefined;
+  const turn = vs.mode === 'vad' && vs.smart && listenSupported();
+  const models: LiveModel[] = [];
+  if (stream) models.push(stream);
+  if (turn) models.push('turn');
+  return { stream, turn, models };
+}
+
+const MODEL_NAME: Record<LiveModel, string> = { ko: '한국어 Zipformer', en: '영어 Parakeet EOU', turn: 'Smart Turn' };
 
 // 계속 듣기에서 소음·숨소리를 Whisper 가 지어내는 흔한 문장 (그대로 이것만 나오면 버림)
 const PHANTOM =
@@ -70,8 +92,28 @@ function wakeFor(ms: number) {
 export function setReplying(on: boolean) {
   const was = wakeState.replying;
   wakeState.replying = on;
-  if (was && !on) wakeFor(wakeState.followMs);
+  if (was && !on && playback.paused) playback.follow = true;
+  else if (was && !on) wakeFor(wakeState.followMs);
   else notifyWake();
+}
+
+// 관리자 턴과 실제 오디오 재생은 각각 끝나는 시점이 다르다. 재생이 끝난 뒤
+// 짧은 잔향까지 기다린 다음 마이크와 호출어 후속 대화 시간을 함께 재개한다.
+const playback = { paused: false, follow: false, timer: 0, subs: new Set<(paused: boolean) => void>() };
+export function setPlayback(playing: boolean) {
+  clearTimeout(playback.timer);
+  if (playing && !playback.paused) {
+    playback.paused = true;
+    playback.follow ||= isAwake();
+    playback.subs.forEach((f) => f(true));
+  } else if (!playing && playback.paused) {
+    playback.timer = window.setTimeout(() => {
+      playback.paused = false;
+      if (playback.follow) wakeFor(wakeState.followMs);
+      playback.follow = false;
+      playback.subs.forEach((f) => f(false));
+    }, 240);
+  }
 }
 
 const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
@@ -79,13 +121,11 @@ const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isCon
 export function StageVoice({
   onText,
   onWake,
-  onListen,
 }: {
   onText: (text: string, send: boolean) => void;
   onWake?: () => void;
-  onListen?: () => void;
 }) {
-  const [asrSettings, setAsrSettings] = useState<AsrSettings>(loadAsrSettings);
+  const [asrSettings, setAsrSettings] = useState<AsrSettings>(() => loadAsrSettings('nano'));
   const [vs, setVs] = useState<VoiceSettings>(loadVoice);
   const [asr, setAsr] = useState<AsrStatus>({});
   const [open, setOpen] = useState(false);
@@ -93,20 +133,26 @@ export function StageVoice({
   const [recording, setRecording] = useState(false); // 버튼 녹음 중 / 누르는 동안 누르고 있음
   const [seconds, setSeconds] = useState(0);
   const [listening, setListening] = useState(false); // 계속 듣기 켜짐
+  const [paused, setPaused] = useState(playback.paused);
   const [speaking, setSpeaking] = useState(false); // 계속 듣기: 지금 말소리가 들림
   const [pending, setPending] = useState(0); // 글자로 바꾸는 중인 마디 수
   const [awake, setAwake] = useState(isAwake); // 호출어 없이 받는 중
-  const startedAwake = useRef(false); // 지금 마디를 시작할 때 깨어 있었는지 (인식이 늦게 끝나도 그때 기준)
+  const [opening, setOpening] = useState(false);
+  const [partial, setPartial] = useState('');
+  const [aux, setAux] = useState<Partial<Record<LiveModel, LiveStatus>>>({});
+  const auxWorker = useRef<LiveInput | undefined>(undefined);
+  const auxTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const generation = useRef(0);
+  const controller = useRef<AbortController | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const rec = useRef<Recording | null>(null);
   const listener = useRef<VoiceListener | null>(null);
-  const opening = useRef<Promise<VoiceListener> | null>(null);
   const held = useRef(false);
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // 콜백 안에서 최신 값 쓰기용
-  const live = useRef({ asrSettings, vs, onText, onWake, onListen });
-  live.current = { asrSettings, vs, onText, onWake, onListen };
+  const live = useRef({ asrSettings, vs, onText, onWake });
+  live.current = { asrSettings, vs, onText, onWake };
 
   useEffect(() => subscribeAsr(setAsr), []);
 
@@ -153,13 +199,15 @@ export function StageVoice({
       return;
     }
     const secs = audio.length / 16_000; // transcribe 가 버퍼를 워커로 넘겨서 먼저 잼
-    const { model, language } = live.current.asrSettings;
+    const { model, language, cpuOnly } = live.current.asrSettings;
+    const id = generation.current;
     setPending((n) => n + 1);
     try {
-      const { text: heard, ms } = await transcribe(audio, model, language);
+      const { text: heard, ms } = await transcribe(audio, model, language, cpuOnly);
+      if (id !== generation.current) return;
       let text = heard;
       if (!text || (vad && isPhantom(text))) {
-        setNote(text ? `소음으로 보고 버림: “${text}”` : '인식된 말 없음');
+        setNote(text ? '소음 문구 제외' : '인식된 말 없음');
         return;
       }
       const { wake, wakeWord } = live.current.vs;
@@ -183,156 +231,224 @@ export function StageVoice({
       live.current.onText(text, send);
       if (vad && wake) wakeFor(wakeState.followMs); // 답이 오기 전까지 이어서 말해도 받게
     } catch (e) {
-      setNote(`인식 실패: ${(e as Error).message}`);
+      if (id === generation.current) setNote(`인식 실패: ${(e as Error).message}`);
     } finally {
-      setPending((n) => n - 1);
+      if (id === generation.current) setPending((n) => n - 1);
     }
   }, []);
 
-  const closeListener = useCallback(() => {
+  const unloadLive = useCallback(() => {
+    clearTimeout(auxTimer.current);
+    auxWorker.current?.close();
+    auxWorker.current = undefined;
+    setAux({});
+  }, []);
+
+  // 다시 눌렀을 때는 준비된 모델만 재사용한다. 녹음은 즉시 종료한다.
+  const scheduleUnload = useCallback(() => {
+    clearTimeout(auxTimer.current);
+    if (auxWorker.current && !controller.current) auxTimer.current = setTimeout(unloadLive, 120_000);
+  }, [unloadLive]);
+
+  const prepareLive = useCallback(() => {
+    const { stream, turn } = liveModels(live.current.vs, live.current.asrSettings);
+    if (!stream && !turn) return;
+    clearTimeout(auxTimer.current);
+    if (auxWorker.current?.failed) unloadLive();
+    if (!auxWorker.current) {
+      const worker = new LiveInput(stream, turn, (s) => {
+        if (auxWorker.current !== worker) return;
+        setAux((prev) => ({ ...prev, [s.model]: s }));
+        scheduleUnload();
+      });
+      auxWorker.current = worker;
+    }
+    scheduleUnload();
+    return auxWorker.current;
+  }, [scheduleUnload, unloadLive]);
+
+  const releaseMic = useCallback(() => {
     clearTimeout(idle.current);
-    listener.current?.close();
+    clearInterval(timer.current);
+    controller.current?.abort();
+    controller.current = null;
     listener.current = null;
-    opening.current = null;
+    rec.current?.cancel();
+    rec.current = null;
     held.current = false;
     level(0);
+    setOpening(false);
+    setPartial('');
+    scheduleUnload();
     setListening(false);
     setSpeaking(false);
     setRecording(false);
-  }, []);
+  }, [scheduleUnload]);
 
-  const ensureListener = useCallback(async () => {
-    if (listener.current) return listener.current;
-    opening.current ??= VoiceListener.open({
-      onLevel: level,
-      onSpeech: (on) => {
-        if (on) startedAwake.current = isAwake();
-        // 호출어 대기 중엔 이름을 부를 때까지 안 끊음 (아무 소리에나 캐릭터가 멈추지 않게)
-        if (on && (!live.current.vs.wake || isAwake())) live.current.onListen?.();
-        setSpeaking(on);
-      },
-      onUtterance: (audio) => void run(audio, true, { awake: startedAwake.current }),
-    });
-    try {
-      const l = await opening.current;
-      if (!opening.current) {
-        l.close(); // 여는 동안 꺼짐
-        throw new Error('취소됨');
-      }
-      listener.current = l;
-      return l;
-    } catch (e) {
-      opening.current = null;
-      throw e;
-    }
-  }, [run]);
+  // 사용자가 껐거나 모드를 바꾸면 워커에 남은 확정 전사도 전송하지 않는다.
+  const cancel = useCallback(() => {
+    generation.current++;
+    setPending(0);
+    releaseMic();
+    unloadLive();
+  }, [releaseMic, unloadLive]);
 
-  // ---- 버튼 (대화 탭과 같은 녹음) ----
-  async function clickToggle() {
-    if (rec.current) {
-      clearInterval(timer.current);
-      const r = rec.current;
-      rec.current = null;
-      setRecording(false);
+  const finishManual = useCallback(async (draftOnly = false) => {
+    held.current = false;
+    clearInterval(timer.current);
+    setRecording(false);
+    setPartial('');
+    const r = rec.current;
+    rec.current = null;
+    const l = listener.current;
+    const ptt = live.current.vs.mode === 'ptt';
+    const send = !draftOnly && (ptt || live.current.asrSettings.autoSend);
+    if (r) {
+      const id = generation.current;
+      releaseMic();
       try {
-        await run(await r.stop(), live.current.asrSettings.autoSend);
+        const audio = await r.stop();
+        if (id === generation.current) await run(audio, send);
       } catch (e) {
-        setNote(`녹음 실패: ${(e as Error).message}`);
+        if (id === generation.current) setNote('녹음 실패 · ' + (e as Error).message);
       }
       return;
     }
-    setNote('');
-    try {
-      rec.current = await startRecording();
-    } catch (e) {
-      setNote(`마이크를 못 엶: ${(e as Error).message}`);
+    if (!l?.recording) {
+      releaseMic(); // 권한 대기 중 버튼을 뗌
       return;
     }
-    preloadAsr(asrSettings.model);
-    live.current.onListen?.();
-    setRecording(true);
-    setSeconds(0);
-    const t0 = Date.now();
-    timer.current = setInterval(() => setSeconds(Math.floor((Date.now() - t0) / 1000)), 250);
-  }
+    const audio = l.end();
+    if (ptt) idle.current = setTimeout(releaseMic, PTT_IDLE_CLOSE_MS);
+    else releaseMic();
+    void run(audio, send);
+  }, [releaseMic, run]);
 
-  // ---- 누르는 동안 ----
-  const pttDown = useCallback(async () => {
-    if (held.current) return;
-    held.current = true;
+  useEffect(() => {
+    const sync = (paused: boolean) => {
+      setPaused(paused);
+      const manual = live.current.vs.mode !== 'vad';
+      if (paused && manual && controller.current && (!listener.current || listener.current.recording)) {
+        // 재생(다시 듣기 포함)이 사용자의 전송 동작이 되지 않도록 겹친 수동 녹음은 초안에만 남긴다.
+        void finishManual(true);
+      }
+      listener.current?.setPaused(paused);
+    };
+    playback.subs.add(sync);
+    sync(playback.paused);
+    return () => { playback.subs.delete(sync); };
+  }, [finishManual]);
+
+  const start = useCallback(async () => {
+    const { vs: config, asrSettings: settings } = live.current;
+    const automatic = config.mode === 'vad';
+    if (playback.paused && !automatic) return;
     clearTimeout(idle.current);
     setNote('');
-    live.current.onListen?.();
-    setRecording(true);
-    preloadAsr(live.current.asrSettings.model);
+    setSeconds(0);
+    const owner = controller.current ??= new AbortController();
+    const { signal } = owner;
     try {
-      const l = await ensureListener();
-      if (held.current) l.begin(); // 마이크 여는 사이에 뗐으면 시작 안 함
+      if (!listener.current) {
+        setOpening(true);
+        if (!listenSupported() && config.mode === 'click') {
+          // AudioWorklet 미지원 브라우저의 기존 버튼 방식
+          const r = await startRecording();
+          if (signal.aborted) return r.cancel();
+          rec.current = r;
+        } else {
+          let awakeAtStart = false;
+          const l = await VoiceListener.open({
+            onLevel: level,
+            onReady: () => {
+              setOpening(false);
+              setListening(true);
+            },
+            onSpeech: (on) => {
+              awakeAtStart = on && isAwake();
+              setSpeaking(on);
+              setPartial('');
+              if (on) setNote('');
+            },
+            onPartial: (text) => {
+              if (signal.aborted || playback.paused) return;
+              if (automatic && live.current.vs.wake && !awakeAtStart) return;
+              setPartial(text);
+            },
+            onUtterance: (audio) => void run(audio, true, { awake: awakeAtStart }),
+            onLimit: () => void finishManual(),
+            onError: (message) => {
+              cancel();
+              setNote('음성 입력 중단 · ' + message);
+            },
+          }, {
+            signal, ctx: audioContext(),
+            vad: automatic ? { endMs: config.endMs, sensitivity: config.sensitivity } : undefined,
+            prepareLive,
+            smart: config.smart,
+          });
+          if (signal.aborted) return l.close();
+          listener.current = l;
+          l.setPaused(playback.paused);
+        }
+      }
+      preloadAsr(settings.model, settings.cpuOnly);
+      if (automatic) return;
+      setOpening(false);
+      listener.current?.begin();
+      setRecording(true);
+      const t0 = Date.now();
+      timer.current = setInterval(() => {
+        const s = Math.floor((Date.now() - t0) / 1000);
+        setSeconds(s);
+        if (s >= 300) void finishManual();
+      }, 250);
     } catch (e) {
-      held.current = false;
-      setRecording(false);
-      setNote(`마이크를 못 엶: ${(e as Error).message}`);
+      if (signal.aborted) return;
+      releaseMic();
+      setNote('마이크를 못 엶 · ' + (e as Error).message);
     }
-  }, [ensureListener]);
+  }, [cancel, finishManual, prepareLive, releaseMic, run]);
+
+  const toggleListen = useCallback(() => {
+    if (controller.current) {
+      cancel();
+      setNote('계속 듣기 끔');
+    } else void start();
+  }, [start, cancel]);
+
+  const pttDown = useCallback(() => {
+    if (held.current || playback.paused) return;
+    held.current = true;
+    void start();
+  }, [start]);
 
   const pttUp = useCallback(() => {
-    if (!held.current) return;
-    held.current = false;
-    setRecording(false);
-    const l = listener.current;
-    if (l?.recording) void run(l.end(), true);
-    clearTimeout(idle.current);
-    idle.current = setTimeout(closeListener, PTT_IDLE_CLOSE_MS);
-  }, [run, closeListener]);
+    if (held.current) void finishManual();
+  }, [finishManual]);
 
-  // ---- 계속 듣기 ----
-  const toggleListen = useCallback(async () => {
-    if (listener.current?.vad || opening.current) {
-      closeListener();
-      setNote('계속 듣기 끔');
-      return;
-    }
-    setNote('');
-    preloadAsr(live.current.asrSettings.model);
-    try {
-      const l = await ensureListener();
-      const { endMs, sensitivity } = live.current.vs;
-      l.vad = { endMs, sensitivity };
-      setListening(true);
-    } catch (e) {
-      setNote(`마이크를 못 엶: ${(e as Error).message}`);
-    }
-  }, [ensureListener, closeListener]);
+  const clickToggle = () => {
+    if (controller.current) void finishManual();
+    else void start();
+  };
 
-  // 말 끝·민감도를 바꾸면 듣는 중에도 바로 반영
   useEffect(() => {
     if (listener.current?.vad) listener.current.vad = { endMs: vs.endMs, sensitivity: vs.sensitivity };
-  }, [vs.endMs, vs.sensitivity]);
+  }, [vs.endMs, vs.sensitivity, listening]);
 
-  // 방식을 바꾸면 하던 것 정리
   useEffect(() => {
-    closeListener();
-    if (rec.current) {
-      clearInterval(timer.current);
-      rec.current.cancel();
-      rec.current = null;
-    }
-  }, [vs.mode, closeListener]);
-
-  useEffect(
-    () => () => {
-      clearInterval(timer.current);
-      rec.current?.cancel();
-      closeListener();
-    },
-    [closeListener],
-  );
+    window.addEventListener('pagehide', cancel);
+    return () => {
+      window.removeEventListener('pagehide', cancel);
+      cancel();
+    };
+  }, [cancel, vs.mode, vs.partial, vs.tdtPartial, vs.smart, asrSettings.language, asrSettings.model]);
 
   // 키: 누르는 동안 = Space, 계속 듣기 = M (입력창에 쓰는 중엔 안 받음)
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (typingIn(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (vs.mode === 'ptt' && e.code === 'Space') {
+      if (vs.mode === 'ptt' && e.code === 'Space' && !(e.target instanceof HTMLButtonElement && e.target !== btn.current)) {
         e.preventDefault();
         if (!e.repeat) void pttDown();
       } else if (vs.mode === 'vad' && e.key.toLowerCase() === 'm' && !e.repeat) void toggleListen();
@@ -352,9 +468,15 @@ export function StageVoice({
     };
   }, [vs.mode, pttDown, pttUp, toggleListen]);
 
-  const supported = vs.mode === 'click' ? micSupported() : listenSupported();
+  const supported = listenSupported() || (vs.mode === 'click' && micSupported());
+  const stream = listenSupported() ? liveLanguage(asrSettings) : undefined;
+  const busy = opening || recording || listening || pending > 0;
+  const { models } = liveModels(vs, asrSettings);
+  const extras = Object.values(aux);
+  const preparing = extras.find((s) => s.progress < 100 && !s.error);
+  const unavailable = extras.filter((s) => s.error).map((s) => MODEL_NAME[s.model]);
   const loading = asr.loading?.model === asrSettings.model ? asr.loading : undefined;
-  const label =
+  const label = paused && listening ? '⏸ 듣기 대기' : opening ? '준비 중…' :
     vs.mode === 'click'
       ? recording
         ? `■ ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -370,9 +492,13 @@ export function StageVoice({
             : vs.wake && !awake
               ? `💤 “${vs.wakeWord}” 대기`
               : '🎧 듣는 중';
-  const state = recording || speaking ? 'recording' : listening ? 'listening' : '';
+  const state = recording || speaking ? 'recording' : listening && !paused ? 'listening' : '';
   const status =
-    pending > 0 ? (loading ? `모델 받는 중 ${Math.round(loading.progress)}%` : `글자로 바꾸는 중${pending > 1 ? ` (${pending})` : ''}…`) : note || asr.error;
+    paused && listening ? '답변 재생이 끝나면 다시 듣습니다' :
+    loading ? `최종 전사 모델 ${Math.round(loading.progress)}%` :
+    pending > 0 ? `최종 전사 중${pending > 1 ? ` (${pending})` : ''}…` :
+    preparing ? `${MODEL_NAME[preparing.model]} 준비 중 ${preparing.progress}%` :
+    note || asr.error;
 
   return (
     <div className="mic">
@@ -396,10 +522,22 @@ export function StageVoice({
               ))}
             </div>
             <div className="small muted">{MODES.find((m) => m.id === vs.mode)?.hint}</div>
+            {stream ? (
+              <label className="check">
+                <input type="checkbox" checked={vs[partialKey(asrSettings)]} disabled={busy} onChange={(e) => updateVoice({ [partialKey(asrSettings)]: e.target.checked })} />
+                실시간 받아쓰기 · {MODEL_NAME[stream]} ({MODEL_MB[stream]}MB)
+              </label>
+            ) : (
+              <div className="small muted">실시간 받아쓰기는 한국어 또는 영어를 선택하면 사용할 수 있습니다.</div>
+            )}
             {vs.mode === 'vad' && (
               <>
-                <label title="이만큼 조용하면 한 마디가 끝난 걸로 봄. 짧게 하면 빨리 보내지만 말하다 멈추면 잘림 (1초 안 되는 짧은 말은 0.25초 더 기다림)">
-                  말 끝 {(vs.endMs / 1000).toFixed(1)}초
+                <label className="check">
+                  <input type="checkbox" checked={vs.smart} disabled={busy} onChange={(e) => updateVoice({ smart: e.target.checked })} />
+                  말끝 자동 조절 · Smart Turn (9MB)
+                </label>
+                <label title="기본 대기 시간입니다. 자동 조절을 켜면 말끝 판단에 따라 짧게 또는 길게 기다립니다.">
+                  말끝 대기 {(vs.endMs / 1000).toFixed(1)}초
                   <input type="range" min={400} max={2000} step={100} value={vs.endMs} onChange={(e) => updateVoice({ endMs: Number(e.target.value) })} />
                 </label>
                 <label title="높이면 작은 목소리도 잡지만 주변 소리도 말로 봄">
@@ -413,36 +551,52 @@ export function StageVoice({
                     onChange={(e) => updateVoice({ sensitivity: Number(e.target.value) })}
                   />
                 </label>
-              <label className="check" title="켜면 이름으로 시작하는 말만 보냄 (“아로나, 오늘 날씨 어때?”). 이름만 부르면 대답하고, 이어서 하는 말은 이름 없이 받음">
-                <input type="checkbox" checked={vs.wake} onChange={(e) => updateVoice({ wake: e.target.checked })} /> 이름을 부를 때만 보내기 (호출어)
-              </label>
-              {vs.wake && (
-                <>
-                  <label>
-                    이름
-                    <input
-                      className="wake-word"
-                      value={vs.wakeWord}
-                      onChange={(e) => updateVoice({ wakeWord: e.target.value })}
-                      onBlur={(e) => !e.target.value.trim() && updateVoice({ wakeWord: DEFAULTS.wakeWord })}
-                    />
-                  </label>
-                  <label title="스테이지에서 보낸 말의 답이 끝나고 이만큼은 이름 없이 이어서 말해도 받음 (답을 기다리는 동안도)">
-                    답 뒤 이름 없이 {vs.followS}초
-                    <input type="range" min={0} max={30} step={1} value={vs.followS} onChange={(e) => updateVoice({ followS: Number(e.target.value) })} />
-                  </label>
-                </>
-              )}
+                <label className="check" title="켜면 이름으로 시작하는 말만 보냄 (“아로나, 오늘 날씨 어때?”). 이름만 부르면 대답하고, 이어서 하는 말은 이름 없이 받음">
+                  <input type="checkbox" checked={vs.wake} onChange={(e) => updateVoice({ wake: e.target.checked })} /> 이름을 부를 때만 보내기 (호출어)
+                </label>
+                {vs.wake && (
+                  <>
+                    <label>
+                      이름
+                      <input
+                        className="wake-word"
+                        value={vs.wakeWord}
+                        onChange={(e) => updateVoice({ wakeWord: e.target.value })}
+                        onBlur={(e) => !e.target.value.trim() && updateVoice({ wakeWord: DEFAULTS.wakeWord })}
+                      />
+                    </label>
+                    <label title="스테이지에서 보낸 말의 답이 끝나고 이만큼은 이름 없이 이어서 말해도 받음 (답을 기다리는 동안도)">
+                      답 뒤 이름 없이 {vs.followS}초
+                      <input type="range" min={0} max={30} step={1} value={vs.followS} onChange={(e) => updateVoice({ followS: Number(e.target.value) })} />
+                    </label>
+                  </>
+                )}
               </>
             )}
+            <div className="mic-final">최종 전사 · 기기에서 처리</div>
             <AsrOptions
               settings={asrSettings}
               update={updateAsr}
               asr={asr}
-              busy={recording || listening || pending > 0}
-              autoSendLabel="버튼: 인식되면 바로 보내기 (누르는 동안·계속 듣기는 늘 바로 보냄)"
+              busy={busy}
+              extraModels={models.length ? {
+                prepare: prepareLive,
+                ready: models.every((key) => aux[key]?.progress === 100),
+                temporary: extras.some((s) => s.temporary),
+                progress: preparing?.progress,
+                size: models.reduce((sum, key) => sum + MODEL_MB[key], 0),
+              } : undefined}
+              autoSendLabel={vs.mode === 'click' ? '인식되면 바로 보내기' : null}
             />
           </div>
+        )}
+        {unavailable.length > 0 && (
+          <div className="small err-text" title={extras.find((s) => s.error)?.error}>
+            {unavailable.join(', ')} 준비 실패 · {unavailable.includes(MODEL_NAME.turn) ? '기본 말끝 대기 사용' : '최종 전사만 사용'}
+          </div>
+        )}
+        {partial && (
+          <div className="mic-partial" role="status"><span>받아쓰는 중</span>{partial.slice(-160)}</div>
         )}
         {status && <div className={`small ${asr.error && !note && !pending ? 'err-text' : 'muted'}`}>{status}</div>}
       </div>
@@ -451,11 +605,13 @@ export function StageVoice({
           ref={btn}
           type="button"
           className={`mic-btn ${state} ${vs.mode}`}
-          disabled={!supported}
+          disabled={!supported || (paused && vs.mode !== 'vad')}
+          aria-label={vs.mode === 'vad' ? '계속 듣기' : vs.mode === 'ptt' ? '누르고 말하기' : '음성 녹음'}
+          aria-pressed={opening || listening || recording}
           title={
             !supported
               ? '마이크는 https 또는 localhost/127.0.0.1 주소에서만 쓸 수 있음'
-              : MODES.find((m) => m.id === vs.mode)?.hint
+              : paused && vs.mode !== 'vad' ? '재생을 중단한 뒤 녹음하세요' : MODES.find((m) => m.id === vs.mode)?.hint
           }
           onClick={() => (vs.mode === 'click' ? void clickToggle() : vs.mode === 'vad' ? void toggleListen() : undefined)}
           onPointerDown={(e) => {
@@ -474,7 +630,7 @@ export function StageVoice({
         >
           {label}
         </button>
-        <button type="button" className={`ghost small ${open ? 'on' : ''}`} onClick={() => setOpen(!open)} title="음성 입력 설정">
+        <button type="button" className={`ghost small ${open ? 'on' : ''}`} onClick={() => setOpen(!open)} title="음성 입력 설정" aria-expanded={open}>
           ⚙
         </button>
       </div>

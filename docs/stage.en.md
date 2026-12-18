@@ -34,7 +34,7 @@ Without them the page shows "캐릭터를 못 불러옴" (couldn't load the char
 4. Only replies (`AssistantMessage` text) to stage turns are spoken. Replies to work from elsewhere (web chat tab, channels, MCP) only go to the log on the left. Turn on `다른 곳 대화도 읽기` (read other conversations too) to speak those as well
 5. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
 
-**Input box**: always floats at the bottom centre of the stage, so you can type and send without opening the panel (phones too). Its bottom row has 🎤 voice input, `■ 중단` (stop, only while the admin is busy) and `↑` send; `Enter` sends, `Shift+Enter` adds a line. The box grows with the text up to 160 px, and the speech bubble and the sent-message echo sit just above it.
+**Input box**: always floats at the bottom centre of the stage, so you can type and send without opening the panel (phones too). Its bottom row has 🎤 voice input, `■ 재생 중단` (stop playback) or `↻ 다시 재생` (replay) and `↑` send; `Enter` sends, `Shift+Enter` adds a line. The box grows with the text up to 160 px, and the speech bubble and the sent-message echo sit just above it.
 
 **Right-hand chat panel** (ChatGPT style): status and the `Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` switch (the codex admin, Codex CLI, has no Spine asset of its own: it reuses the Arona model with a different name and lines) → conversation → a collapsed `설정 · 목소리` (settings · voice) section, all in one column. The top-right `☰ 대화` / `✕ 대화 닫기` button (or `H`) collapses and opens it.
 
@@ -48,7 +48,7 @@ Without them the page shows "캐릭터를 못 불러옴" (couldn't load the char
 Also:
 
 - 🎤 voice input: see [Voice input](#voice-input) below
-- `중단` (stop): stops the bubbles and interrupts the admin's turn
+- Use `재생 중단` to stop playback and `작업 중단` in the panel to cancel an admin job.
 - If the admin asks a question (permission / AskUserQuestion), the log says so. Answer it in the main UI's chat tab
 - Touching the character (head pats, tapping the halo or body) reacts only on the page and is not sent to the admin (saves tokens)
 - `H` or the top-right button collapses / opens the chat panel (while collapsed, what you sent shows briefly above the input box, on the right)
@@ -56,34 +56,40 @@ Also:
 
 ## Voice input
 
-Speech is turned into text by the same in-browser Whisper as the main UI's chat tab (audio never goes to the server, only text). Model, language and `인식되면 바로 보내기` (send on recognition) are shared with the chat tab (`localStorage` `cardinal.asr`). Pick one of three listening modes under ⚙ (`cardinal.stage.voice`, this browser only):
+Open ⚙ on `/stage` and select a language and input mode. For Korean, use `한국어`, `계속 듣기` (hands-free), `실시간 받아쓰기` (live captions) and `말끝 자동 조절` (adaptive timing). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
 
-| Mode | What it does | Sending |
+| Mode | Capture | When the final transcript is ready |
 | --- | --- | --- |
-| 버튼 (button) | 🎤 starts recording, press again to stop (same as the chat tab) | follows send-on-recognition; off → appended to the input box |
-| 누르는 동안 (push-to-talk) | listens only while 🎤 or `Space` is held | right on release |
-| 계속 듣기 (hands-free) | while on, cuts each thing you say and sends it. `M` toggles it | each utterance right away |
+| 버튼 (button) | Tap 🎤 to start and again to finish | Append to the draft, or send if `인식되면 바로 보내기` is on |
+| 누르는 동안 (push-to-talk) | Hold 🎤 or Space. The mic closes after one minute of inactivity | Send on release |
+| 계속 듣기 (hands-free) | Toggle with 🎧 or M. Stage detects each utterance | Send once per utterance |
 
-- Push-to-talk and hands-free show a mic level bar in the button. `Space` and `M` are ignored while typing in the input box
-- Push-to-talk: the mic opens on the first press and closes after a minute unused. While open, the 0.32 s before the press is included so the first sound isn't cut
-- Hands-free: the mic stays open while it's on. End-of-turn pause (default 0.8 s) and sensitivity are under ⚙. Common phrases Whisper invents from noise ("감사합니다", "시청해 주셔서 감사합니다", "Thank you", …) are dropped when that's all it heard
-- It keeps listening while earlier utterances are transcribed (one at a time)
-- Wake word (hands-free, ⚙ `이름을 부를 때만 보내기` / send only when called by name): only utterances starting with the name (default `아로나`) are sent, with the name removed ("아로나, 오늘 날씨 어때?" → "오늘 날씨 어때?"). The button shows `💤 “아로나” 대기` (waiting)
-  - Saying just the name sends nothing to the admin; Arona answers ("네, 선생님! 말씀하세요.") and the next thing you say is taken without the name
-  - While the admin works on something sent from the stage, and for a few seconds after the reply ends (`답 뒤 이름 없이`, default 8 s), no name is needed
-  - Tolerates Whisper spelling the name a little differently: Hangul is compared letter by letter (jamo), allowing about one letter off ("아론아", "아로나야", "헤이 아로나", "아로나 씨"). `web/src/stage-page/wake.ts`
+**During audio playback** Stage pauses the microphone track and capture processor. Speech and noise cannot interrupt playback. **■ 재생 중단** stops audio, bubbles, pending lines and synthesis for this reply. Later paragraphs remain in the log and in the replay. Hands-free capture resumes after a 240 ms echo tail, whether playback finished or was stopped. Text-only bubbles leave the mic active.
 
-The turn-taking follows [ming-voice](https://github.com/JMS1717/ming-voice). Differences:
+**↻ 다시 재생** replays the last reply from the start, including expressions and every paragraph received so far. It sends no prompt and creates no new log entry. Stage holds up to 16 MiB of completed synthesized audio for the last reply in memory. It can synthesize missing lines again, including after loading tmux history. With speech disabled, replay shows bubbles only. **작업 중단** in the chat panel cancels the admin job separately.
 
-| | ming-voice | Stage |
-| --- | --- | --- |
-| Capture | AudioWorklet downsampling to 16 kHz, 512 samples (32 ms) per frame, sent to the server | same, used only in the browser (`web/src/asr/listen.ts`) |
-| Speech detection | Silero VAD on the server (+ energy to time the pause sooner) | energy: some multiple above the background noise (measured for 0.5 s, then tracked while quiet) is speech, 20 dB under the speaking level is quiet |
-| End of turn | 0.5 s pause, +0.25 s for utterances under 1 s, Smart Turn model judges finished / not finished | pause (default 0.8 s, adjustable), +0.25 s for short ones. No turn model |
-| Start | 0.32 s pre-roll | same |
-| Barge-in, echo | filters its own voice coming back through the mic | the stage makes no sound, so not needed |
-| Modes | hands-free / wake word / push-to-talk (Space) | hands-free (+ wake word) / push-to-talk (Space) / button |
-| Wake word | transcribes the first seconds while you're still talking to check the name; name alone → chime; 8 s after a reply without the name | checks after the utterance is transcribed; name alone → Arona answers; no name needed during a stage turn and 8 s (adjustable) after the reply |
+### On-device models
+
+| Function | Previous Stage | Reference | Browser implementation |
+| --- | --- | --- | --- |
+| Final transcription | Whisper | Cohere Transcribe 2.0 Nano 8-bit, 472 MB | [Nano INT8 ONNX](https://huggingface.co/investguy/cohere-transcribe-2.0-nano-int8-onnx), about 520 MB. Default for new Stage settings. Existing Whisper choices are retained |
+| Live captions | Final text only | Parakeet EOU 120M Core ML, 320 ms | Korean [Zipformer 72M](https://huggingface.co/kangkyu/icefall-asr-ko-streaming-zipformer-72m), 320 ms, 73 MB. English [Parakeet EOU 120M](https://huggingface.co/imbcmdth/parakeet-realtime-eou-120m-onnx), 160 ms, 194 MB |
+| Optional final transcription | Whisper base, small and turbo | Parakeet TDT 0.6B v3 | [TDT v3 INT8 ONNX](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), 667 MB on demand. Automatically detects 25 European languages. Korean is unsupported |
+| Voice activity | Level relative to background noise | Silero VAD v4 | [Silero v4](https://github.com/snakers4/silero-vad/tree/v4.0), 1.8 MB, 32 ms frames, speech probability and level |
+| End of turn | Default 0.8 s pause | EOU tokens | [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn), 9 MB. English live captions also provide EOU tokens |
+
+[Parakeet EOU](https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1) supports English. Korean uses separate streaming and turn models. ONNX Runtime Web runs in the PWA via WebAssembly. The size of the downloadable ONNX export includes its auxiliary files. The default Korean models total about 602 MB, plus the bundled VAD and shared WASM (about 27 MB). On lower-memory devices try Whisper base on CPU and disable live captions.
+
+- AudioWorklet captures 16 kHz mono. Hands-free preserves up to 704 ms before speech, push-to-talk up to 320 ms when the mic is already open. Button mode supports MediaRecorder on browsers without AudioWorklet.
+- Live captions are temporary. Select Korean or English explicitly to use them. With TDT you can opt into English live captions separately. Only final transcripts can be sent.
+- The base silence setting is 0.4–2 s, default 0.8 s. At 288 ms of silence Smart Turn checks up to the last eight seconds. Incomplete phrases get 600 ms more, and completed phrases may finish at 72% of the base time. Short utterances get extra time. A turn lasts at most 28 seconds. Late predictions for earlier pauses are ignored, and fixed timing remains available if the model fails.
+- With `이름을 부를 때만 보내기` enabled, Stage waits for the name (default `아로나`), hides live captions while waiting, and strips the name before sending. The name alone triggers a local reply. Follow-ups can omit it while the admin is working and for an adjustable eight seconds after playback.
+- Workers process microphone audio and partial text locally. Models download from Hugging Face and may need downloading again after cache eviction. Admin communication and host speech synthesis require a network connection. [Model and library credits](../web/public/speech-notices.txt)
+- The chat tab shares final model, language, send-on-recognition and CPU settings (`cardinal.asr`). Input mode, timing and wake word are specific to Stage (`cardinal.stage.voice`).
+
+### Voice tests
+
+Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay tests. Run `pnpm build`, install Chromium with `pnpm exec playwright-core install chromium` or set `CHROMIUM_PATH`, then run `pnpm run test:stage`. The browser test uses a simulated admin and synthesizer with real capture, Silero and playback. `STAGE_ASR_E2E=1 pnpm run test:stage` also downloads the models and [public Korean samples](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/tree/main/test_wavs) and checks playback boundaries and a mid-sentence pause. Set `STAGE_DIST` for a custom build directory.
 
 ## Voice (TTS)
 
@@ -91,7 +97,7 @@ The character **reads its lines aloud** with [ZONOS3-Mini](https://huggingface.c
 
 - Two engines speaking the same v2 API: **device** (in-browser WebGPU, upstream `servers/web` `engine.js` in a worker, ~1 GB of model shards on first load, cached; served from `/stage-tts/engine` and `/stage-tts/models`) and **host** (Cardinal proxies `/api/stage/tts/v2/*` to a local CPU `zonos3-server`, chunks passed through unbuffered)
 - Mode (per browser): **auto** (device if WebGPU is real hardware with enough buffer limits and a bench line runs at RTF ≤ 0.6, host meanwhile/otherwise), device, host, off. The panel shows the active engine, voice, TTFA and RTF
-- Lines are generated in order in the background while the previous one plays, scheduled gaplessly on one AudioContext; stop / sending / a new stage turn / starting to speak cancels playback and in-flight generation
+- Lines are generated in order while earlier lines play. Stopping playback or replacing the character cancels queued audio and in-flight generation. Speech, typed input and new turns leave playback running.
 - Voice design dialog: default voices (preview), slerp blends, upload or record a reference (mono 44.1 kHz, ≤ 30 s), language, speaker mode, `condition_values` (speaking rate, loudness), temperature, speaker CFG, seed, steering controls when the engine has a bundle; "character speaks" test line; **save** to the server store (`~/.cardinal/stage-tts/voices/<id>/voice.json` + `reference.wav` + 192-d embedding), set as the character voice, edit, delete. Both engines use saved voices (default → same id; blend → embedding `.npy`; clip → the wav on host, the embedding on device), re-registering after an engine restart
 - Config: `CARDINAL_STAGE_TTS_URL` (default `http://127.0.0.1:1919`, empty = off), `CARDINAL_STAGE_TTS_CMD` / `CARDINAL_STAGE_TTS_CWD` (Cardinal starts/stops zonos3-server), `CARDINAL_STAGE_TTS_ENGINE`, `CARDINAL_STAGE_TTS_MODELS`, `CARDINAL_STAGE_TTS_VOICES`
 - Not verified on a real GPU yet (the test box only gave headless Chrome SwiftShader; the device path was checked functionally there)
@@ -158,7 +164,7 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 | --- | --- |
 | `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection and input, `chat.ts` conversation list (bubbles, formatting, dots), `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
-| `web/src/asr/listen.ts` | keeps the mic open, takes 16 kHz frames and cuts out speech (push-to-talk, hands-free) |
+| `web/src/asr/` | `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |
 | `web/vite.config.ts` | `stage.html` build input, dev server `/stage-assets` proxy |
 | `server/cardinal_server/app.py` | `/stage`, `/stage-assets/…` |
@@ -174,7 +180,6 @@ SDK server on a scratch home and port 7889, assets linked to BA-REA:
 - Work sent to the admin over REST → only in the log, no bubble
 - Server stop and start → asked from the stage, it remembered the previous exchange and answered using the expression list
 - The main UI shows the `스테이지` chip
-- Voice input: fed a 2.9 s Korean clip made with `say` instead of the mic → with send-on-recognition off the text landed in the input box, with it on it went straight to the admin and the reply came out as bubbles
-- Listening modes: fed two sentences the same way (1.6 s gap) → hands-free cut them into two utterances (each 0.8 s after it ended) and sent them separately, nothing was picked up in the silence after. Push-to-talk (`Space` held 4.2 s) sent only the first sentence. Button with send-on-recognition off put the text in the input box. `M` is ignored while typing. Not yet tried with a real mic or a noisy room
+- Headless Chromium with a simulated microphone preserved a roughly 0.95 s pause inside one Korean sentence and split two separate utterances. Playback ignored speech and noise. Local stop, delayed paragraphs, replay, mic resumption, push-to-talk and button mode were also exercised. Actual phones and noisy rooms still need hardware testing.
 - Wake word: fed no-name sentence → name alone → no-name request → the first was dropped ("이름을 안 불러서 안 보냄"), the name alone made Arona answer "네, 선생님! 말씀하세요.", the following "지금 몇 시인지 알려줘" was sent without the name and the reply came out as bubbles. 8 s after the reply ended it went back to `💤 대기`. Name matching checked separately on 13 sentences ("아론아 …", "아로나야 …", "헤이 아로나, …", "아 로나 …" accepted; "아니야 …", "아라 …", "Corona …" rejected)
 - Panel and input box by width (fake admin server for `/api/health` and `/ws/stage` + the built page, in Chrome): a wide window (1368 px) starts with the panel open and the input box centred on the narrowed stage; `✕ 대화 닫기` collapses it and the stage and input box fill the screen. A narrow window (500 px) starts collapsed; typing without the panel and pressing `Enter` sent the message, the reply came out as bubbles and the sent text showed above the input box. `☰ 대화` opens the panel over the screen with the input box still at the bottom, and messages sent there land in the list. Widening again opens the panel by itself. Not yet tried on a real phone (touch, on-screen keyboard)

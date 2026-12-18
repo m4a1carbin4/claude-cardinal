@@ -11,14 +11,14 @@ import {
   subscribeAsr,
   transcribe,
 } from '../asr/client';
-import { ASR_LANGUAGES, ASR_MODELS, type AsrDevice, modelOf } from '../asr/models';
+import { ASR_LANGUAGES, ASR_MODELS, type AsrDevice, modelOf, NANO_LANGUAGE } from '../asr/models';
 
 const MAX_RECORD_S = 300; // 5분 넘으면 알아서 멈춤
 const DEVICE_LABEL: Record<AsrDevice, string> = { 'webgpu-f16': 'WebGPU (f16)', webgpu: 'WebGPU', wasm: 'WASM (CPU, 느림)' };
 
 type Phase = 'idle' | 'recording' | 'transcribing';
 
-// 마이크로 말하면 브라우저 안 Whisper 가 글자로 바꿔서 onText 로 넘김 (서버로는 글자만 감)
+// 마이크로 말하면 브라우저 안에서 글자로 바꿔서 onText 로 넘김 (서버로는 글자만 감)
 export function MicInput({ onText, disabled }: { onText: (text: string, autoSend: boolean) => void; disabled?: boolean }) {
   const [settings, setSettings] = useState<AsrSettings>(loadAsrSettings);
   const [asr, setAsr] = useState<AsrStatus>({});
@@ -123,7 +123,7 @@ export function MicInput({ onText, disabled }: { onText: (text: string, autoSend
               ? '마이크는 https 또는 localhost/127.0.0.1 주소에서만 쓸 수 있음'
               : phase === 'recording'
                 ? '멈추고 글자로 바꾸기'
-                : '말해서 입력 (브라우저 안 Whisper, 음성은 서버로 안 감)'
+                : '말해서 입력 (기기에서 인식, 음성은 서버로 안 감)'
           }
         >
           {label}
@@ -159,25 +159,32 @@ export function AsrOptions({
   update,
   asr,
   busy,
+  extraModels,
   autoSendLabel = '인식되면 바로 보내기',
 }: {
   settings: AsrSettings;
   update: (patch: Partial<AsrSettings>) => void;
   asr: AsrStatus;
   busy: boolean; // 녹음·인식 중엔 모델을 못 바꿈
-  autoSendLabel?: string;
+  extraModels?: { prepare: () => void; ready: boolean; progress?: number; size: number; temporary: boolean };
+  autoSendLabel?: string | null;
 }) {
   const loading = asr.loading?.model === settings.model ? asr.loading : undefined;
   const m = modelOf(settings.model);
   // CPU 로만이면 WASM 모델 (장치 확인 결과와 상관없이)
-  const device = settings.cpuOnly ? 'wasm' : asr.device;
+  const nano = settings.model === 'nano';
+  const device = !m.dtype || settings.cpuOnly ? 'wasm' : asr.device;
   const size = device ? m.size[device] : m.size['webgpu-f16'];
-  const ready = asr.ready === settings.model && asr.cpu === settings.cpuOnly;
+  const ready = asr.ready === settings.model && asr.cpu === settings.cpuOnly && (!extraModels || extraModels.ready);
+  const progress = loading?.progress ?? extraModels?.progress;
   return (
     <>
       <label>
         모델
-        <select value={settings.model} onChange={(e) => update({ model: e.target.value as AsrSettings['model'] })} disabled={busy}>
+        <select value={settings.model} onChange={(e) => {
+          const model = e.target.value as AsrSettings['model'];
+          update({ model, ...(model === 'nano' && !NANO_LANGUAGE[settings.language] ? { language: '' } : {}) });
+        }} disabled={busy}>
           {ASR_MODELS.map((x) => (
             <option key={x.key} value={x.key}>
               {x.label}
@@ -185,20 +192,26 @@ export function AsrOptions({
           ))}
         </select>
       </label>
-      <label>
-        언어
-        <select value={settings.language} onChange={(e) => update({ language: e.target.value })}>
-          {ASR_LANGUAGES.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={settings.autoSend} onChange={(e) => update({ autoSend: e.target.checked })} /> {autoSendLabel}
-      </label>
-      <label className="check" title="GPU 가 다른 일(이미지 생성 등)로 꽉 차 있을 때. 느리지만 GPU 메모리를 안 씀">
+      {settings.model === 'tdt' ? (
+        <div className="small muted">유럽 25개 언어 자동 감지 · 한국어 미지원</div>
+      ) : (
+        <label>
+          언어
+          <select value={settings.language} onChange={(e) => update({ language: e.target.value })} disabled={busy}>
+            {ASR_LANGUAGES.filter((l) => !nano || !l.id || NANO_LANGUAGE[l.id]).map((l) => (
+              <option key={l.id} value={l.id}>
+                {nano && !l.id ? '자동' : l.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {autoSendLabel && (
+        <label className="check">
+          <input type="checkbox" checked={settings.autoSend} onChange={(e) => update({ autoSend: e.target.checked })} /> {autoSendLabel}
+        </label>
+      )}
+      {m.dtype && <label className="check" title="GPU 가 다른 일(이미지 생성 등)로 꽉 차 있을 때. 느리지만 GPU 메모리를 안 씀">
         <input
           type="checkbox"
           checked={settings.cpuOnly}
@@ -211,21 +224,27 @@ export function AsrOptions({
           }}
         />{' '}
         CPU 로만 (WebGPU 안 씀)
-      </label>
+      </label>}
       <div className="row wrap small muted">
         <span>
-          {device ? DEVICE_LABEL[device] : '장치 확인 전'} · 받을 크기 약 {size}MB (처음 한 번, 브라우저에 저장)
+          {!m.dtype ? '기기 CPU · WASM' : device ? DEVICE_LABEL[device] : '장치 확인 전'} · {extraModels ? '선택한 모델 합계' : '받을 크기'} 약 {size + (extraModels?.size ?? 0)}MB (브라우저에 저장)
         </span>
         {ready ? (
           <span className="badge ok">준비됨</span>
-        ) : loading ? (
-          <span className="badge info">받는 중 {Math.round(loading.progress)}%</span>
+        ) : progress != null ? (
+          <span className="badge info">준비 중 {Math.round(progress)}%</span>
         ) : (
-          <button type="button" className="ghost small" onClick={() => preloadAsr(settings.model, settings.cpuOnly)}>
+          <button type="button" className="ghost small" disabled={busy} onClick={() => {
+            preloadAsr(settings.model, settings.cpuOnly);
+            extraModels?.prepare();
+          }}>
             미리 받기
           </button>
         )}
       </div>
+      {((asr.ready === settings.model && asr.temporary) || extraModels?.temporary) && (
+        <div className="small muted">일부 모델은 브라우저에 저장되지 않아 다음에 다시 받습니다. 저장 공간과 비공개 모드를 확인하세요.</div>
+      )}
     </>
   );
 }

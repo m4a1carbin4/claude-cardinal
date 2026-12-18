@@ -4,3 +4,7 @@
 allowBuilds:
   onnxruntime-node: false
   protobufjs: false
+
+# vad-web 에서는 Silero v4 파일만 쓰고, 런타임은 transformers.js 와 같은 버전 하나만 설치
+overrides:
+  '@ricky0123/vad-web>onnxruntime-web': '1.31.0-dev.20260914-8d85527a0'

@@ -1,0 +1,106 @@
+Cardinal Stage · Speech recognition components
+
+The app ships these components with the web assets.
+
+Silero VAD v4.0 (silero_vad_legacy.onnx from @ricky0123/vad-web 0.0.31)
+https://github.com/snakers4/silero-vad/tree/v4.0
+
+MIT License
+
+Copyright (c) 2020-present Silero Team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+ONNX Runtime Web
+https://github.com/microsoft/onnxruntime
+
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+fft.js 4.0.4
+https://github.com/indutny/fft.js
+
+This software is licensed under the MIT License.
+
+Copyright Fedor Indutny, 2017.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Additional models downloaded by the browser according to the selected settings
+
+Cohere Labs · Cohere Transcribe 2.0 Nano
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+INT8 ONNX export by investguy · Apache-2.0
+https://huggingface.co/investguy/cohere-transcribe-2.0-nano-int8-onnx
+
+Korean streaming Zipformer 72M · Apache-2.0
+https://huggingface.co/kangkyu/icefall-asr-ko-streaming-zipformer-72m
+
+NVIDIA Parakeet Realtime EOU 120M v1
+https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1
+INT8 ONNX export by imbcmdth · NVIDIA Open Model License
+https://huggingface.co/imbcmdth/parakeet-realtime-eou-120m-onnx
+https://huggingface.co/imbcmdth/parakeet-realtime-eou-120m-onnx/blob/main/NOTICE
+https://huggingface.co/imbcmdth/parakeet-realtime-eou-120m-onnx/blob/main/LICENSE
+
+Pipecat · Smart Turn v3.2 · BSD-2-Clause
+https://huggingface.co/pipecat-ai/smart-turn-v3
+
+NVIDIA Parakeet TDT 0.6B v3
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+INT8 ONNX export by Ilya Stupakov · CC BY 4.0
+https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx
+https://creativecommons.org/licenses/by/4.0/
