@@ -1,7 +1,7 @@
 // 브라우저 안 음성 인식 모델 목록. 워커와 화면이 같이 씀
 import type { DataType } from '@huggingface/transformers';
 
-export type AsrModelKey = 'base' | 'small' | 'turbo' | 'nano' | 'tdt';
+export type AsrModelKey = 'nemotron' | 'base' | 'small' | 'turbo' | 'nano' | 'tdt';
 export type AsrDevice = 'webgpu-f16' | 'webgpu' | 'wasm';
 
 type Dtype = DataType | Record<string, DataType>;
@@ -10,12 +10,21 @@ export interface AsrModel {
   key: AsrModelKey;
   id: string;
   label: string;
-  // Whisper 용 transformers.js 파일. Nano 와 TDT 는 전용 INT8 그래프를 사용한다.
+  // Whisper 용 transformers.js 파일. Nemotron · Nano · TDT 는 전용 INT8 ONNX 그래프를 사용한다.
   dtype?: Record<AsrDevice, Dtype>;
   size: Record<AsrDevice, number>;
+  // true 면 단일 모델이 실시간 스트리밍과 최종 확정을 한 번에 처리한다.
+  streaming?: boolean;
 }
 
 export const ASR_MODELS: AsrModel[] = [
+  {
+    key: 'nemotron',
+    id: 'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11',
+    label: 'Nemotron 3.5 Streaming 0.6B · 실시간 단일 패스',
+    size: { 'webgpu-f16': 651, webgpu: 651, wasm: 651 },
+    streaming: true,
+  },
   {
     key: 'base',
     id: 'onnx-community/whisper-base',
@@ -102,11 +111,16 @@ export const ASR_LANGUAGES: { id: string; label: string }[] = [
 // 워커 ↔ 화면 메시지
 export type ToWorker =
   | { type: 'load'; model: AsrModelKey; cpu: boolean }
-  | { type: 'transcribe'; id: number; model: AsrModelKey; audio: Float32Array; language: string; cpu: boolean };
+  | { type: 'transcribe'; id: number; model: AsrModelKey; audio: Float32Array; language: string; cpu: boolean }
+  | { type: 'stream-start'; streamId: number; model: AsrModelKey; language: string; cpu: boolean }
+  | { type: 'stream-chunk'; streamId: number; audio: Float32Array }
+  | { type: 'stream-finish'; id: number; streamId: number; model: AsrModelKey; language: string; cpu: boolean; audio?: Float32Array }
+  | { type: 'stream-reset'; streamId: number };
 
 export type FromWorker =
   | { type: 'device'; device: AsrDevice }
   | { type: 'progress'; model: AsrModelKey; progress: number; loaded: number; total: number }
   | { type: 'ready'; model: AsrModelKey; device: AsrDevice; cpu: boolean; temporary?: boolean }
+  | { type: 'partial'; streamId: number; text: string }
   | { type: 'result'; id: number; text: string; ms: number }
   | { type: 'error'; id?: number; message: string };

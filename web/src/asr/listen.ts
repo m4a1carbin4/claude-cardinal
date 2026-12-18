@@ -1,16 +1,33 @@
 // 스테이지 입력은 모든 모드에서 같은 16kHz PCM 을 사용한다. 수동 입력은 즉시 녹음하고,
-// 계속 듣기는 Silero 가 처리한 프레임만 마디로 나눈다. 최종 전사와 부분 인식은 별개다.
+// 계속 듣기는 Silero 가 처리한 프레임만 마디로 나눈다. 단일 스트리밍 모델은 발화 중 청크를 직접 넘겨
+// 실시간 표시와 최종 확정을 한 번에 처리한다.
+import type { AsrStream } from './client';
 import captureUrl from './capture.worklet.js?url&no-inline';
-import { Endpoint, FRAME_MS, PRE_ROLL, TRAILING, type VadOptions } from './endpoint';
+import { Endpoint, FRAME, FRAME_MS, PRE_ROLL, TRAILING, type VadOptions } from './endpoint';
 import { concat, type LiveInput } from './live';
 import type { CapturedFrame, VadResponse } from './vad.worker';
 
 export const listenSupported = () => !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== 'undefined';
 
+// Nemotron 560ms 스트리밍: 18 × 32ms = 576ms(9,216샘플) 단위로 넘기면 첫 청크부터 정확히 1스텝씩 실행된다.
+const DIRECT_CHUNK_FRAMES = 18;
+
+export interface DirectStreamFactory {
+  isReady: () => boolean;
+  start: (onPartial: (text: string) => void) => AsrStream;
+}
+
+export interface UtterancePayload {
+  audio: Float32Array;
+  samples: number;
+  stream?: AsrStream;
+}
+
 interface ListenerOptions {
   ctx: AudioContext;
   signal: AbortSignal;
   prepareLive: () => LiveInput | undefined;
+  directStream?: DirectStreamFactory;
   vad?: VadOptions;
   smart: boolean;
 }
@@ -18,7 +35,7 @@ interface ListenerOptions {
 export interface ListenerHooks {
   onLevel: (level: number) => void;
   onSpeech: (speaking: boolean) => void;
-  onUtterance: (audio: Float32Array) => void;
+  onUtterance: (payload: UtterancePayload) => void;
   onPartial: (text: string) => void;
   onReady: () => void;
   onError: (message: string) => void;
@@ -50,6 +67,9 @@ export class VoiceListener {
   private ready = false;
   private pending = 0;
   private live?: LiveInput;
+  private directStream?: DirectStreamFactory;
+  private activeStream?: AsrStream;
+  private streamSent = 0;
   private endpoint = new Endpoint();
   private manual = false;
   private frames: Float32Array[] = [];
@@ -94,8 +114,9 @@ export class VoiceListener {
     }
   }
 
-  private start({ prepareLive, vad, smart, signal }: ListenerOptions) {
+  private start({ prepareLive, directStream, vad, smart, signal }: ListenerOptions) {
     this.vad = vad;
+    this.directStream = directStream;
     signal.addEventListener('abort', () => this.close(), { once: true });
     this.stream.getAudioTracks()[0].onended = () => this.fail('마이크 연결이 끊겼습니다.');
     this.cap.onprocessorerror = () => this.fail('마이크 수집 오류');
@@ -138,23 +159,61 @@ export class VoiceListener {
     this.frames = [];
     this.preroll = [];
     this.endpoint = new Endpoint();
+    this.resetStream();
     this.live?.reset();
     this.hooks.onLevel(0);
     this.hooks.onSpeech(false);
   }
 
+  private resetStream() {
+    this.activeStream?.reset();
+    this.activeStream = undefined;
+    this.streamSent = 0;
+  }
+
+  private pushDirectStream() {
+    if (!this.directStream) return;
+    if (!this.activeStream && this.directStream.isReady()) {
+      this.activeStream = this.directStream.start((text) => {
+        if (!this.closed && !this.paused && text) this.hooks.onPartial(text);
+      });
+    }
+    if (!this.activeStream) return;
+    while (this.frames.length >= this.streamSent + DIRECT_CHUNK_FRAMES) {
+      const chunk = concat(this.frames.slice(this.streamSent, this.streamSent + DIRECT_CHUNK_FRAMES));
+      this.streamSent += DIRECT_CHUNK_FRAMES;
+      this.activeStream.push(chunk);
+    }
+  }
+
+  private takeUtterance(endLen: number): UtterancePayload {
+    const samples = endLen * FRAME;
+    const stream = this.activeStream;
+    const sent = this.streamSent;
+    this.activeStream = undefined;
+    this.streamSent = 0;
+    if (stream && sent > 0) {
+      const tail = endLen > sent ? concat(this.frames.slice(sent, endLen)) : new Float32Array(0);
+      return { audio: tail, samples, stream };
+    }
+    stream?.reset();
+    return { audio: concat(this.frames.slice(0, endLen)), samples };
+  }
+
   begin() {
+    this.resetStream();
     this.live?.reset();
     this.manual = true;
     this.frames = [...this.preroll];
+    this.pushDirectStream();
   }
 
-  end() {
+  end(): UtterancePayload {
     this.manual = false;
     this.live?.reset();
-    const audio = concat(this.frames);
+    const payload = this.takeUtterance(this.frames.length);
     this.frames = [];
-    return audio;
+    return payload;
   }
 
   get recording() { return this.manual; }
@@ -173,6 +232,7 @@ export class VoiceListener {
     this.source.disconnect();
     this.stream.getTracks().forEach((t) => t.stop());
     this.detector?.terminate();
+    this.resetStream();
     this.live?.attach();
     this.frames = this.preroll = [];
     // 공유 AudioContext 는 닫지 않는다. 마이크를 끈 뒤에도 TTS 는 계속 재생된다.
@@ -191,6 +251,7 @@ export class VoiceListener {
       this.remember(mic);
       if (!this.manual) return;
       this.frames.push(mic);
+      this.pushDirectStream();
       this.live?.push(this.frames);
       if (this.frames.length * FRAME_MS >= 300_000) this.hooks.onLimit();
     }
@@ -212,7 +273,12 @@ export class VoiceListener {
 
     if (decision === 'finish' || decision === 'discard') {
       const trim = Math.max(0, this.endpoint.pause - TRAILING);
-      if (decision === 'finish') this.hooks.onUtterance(concat(this.frames.slice(0, this.frames.length - trim)));
+      if (decision === 'finish') {
+        const endLen = Math.max(0, this.frames.length - trim);
+        this.hooks.onUtterance(this.takeUtterance(endLen));
+      } else {
+        this.resetStream();
+      }
       this.frames = [];
       this.preroll = [];
       this.endpoint = new Endpoint();
@@ -220,6 +286,7 @@ export class VoiceListener {
       this.hooks.onSpeech(false);
     } else {
       if (decision === 'probe') this.live?.probe(this.frames);
+      this.pushDirectStream();
       this.live?.push(this.frames);
     }
   }

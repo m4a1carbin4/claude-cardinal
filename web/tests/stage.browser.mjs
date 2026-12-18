@@ -62,9 +62,9 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
       return route.fulfill({ body: Buffer.from(samples.buffer), contentType: 'application/octet-stream' });
     }
     if (!real && /^\/assets\/worker-.*\.js$/.test(path)) {
-      // 기본 테스트는 실제 Silero와 마이크를 쓰되 최종 전사 모델 수백 MB는 받지 않는다.
+      // 기본 테스트는 실제 Silero와 마이크를 쓰되 음성 모델 수백 MB는 받지 않는다.
       return route.fulfill({ contentType: 'text/javascript', body:
-        "onmessage=({data})=>postMessage(data.type==='load'?{type:'ready',model:data.model,cpu:data.cpu,device:'wasm'}:{type:'result',id:data.id,text:'unexpected',ms:0})" });
+        "onmessage=({data})=>{if(data.type==='load')postMessage({type:'ready',model:data.model,cpu:data.cpu,device:'wasm'});else if(data.type==='transcribe'||data.type==='stream-finish')postMessage({type:'result',id:data.id,text:'unexpected',ms:0});}" });
     }
     if (path.startsWith('/assets/')) return route.continue();
     return route.fulfill({ status: 404 });
@@ -144,8 +144,8 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
     const settings = page.getByTitle('음성 입력 설정');
     await settings.click();
     await page.getByText('미리 받기', { exact: true }).click();
-    await page.waitForFunction((real) => document.querySelector('.mic .badge.ok') && ready.includes('nano')
-      && (!real || (ready.includes('ko') && ready.includes('turn'))), real, { timeout: real ? 300_000 : 12_000 });
+    await page.waitForFunction((real) => document.querySelector('.mic .badge.ok') && ready.includes('nemotron')
+      && (!real || ready.includes('turn')), real, { timeout: real ? 300_000 : 12_000 });
     assert.equal(await page.evaluate(() => !!window.track), false);
     await settings.click();
   };
@@ -194,7 +194,7 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
     await page.locator('.mic-partial').waitFor();
     await feeding;
     await page.waitForFunction(() => sent.length > 0);
-    assert.deepEqual(await page.evaluate(() => sent.map((m) => m.text.replace(/\s/g, ''))), ['그는괜찮은척하려고애쓰는것같았다.']);
+    assert.match(await page.evaluate(() => sent[0].text.replace(/\s/g, '')), /^그는괜찮은척하려고애쓰는것같았다\.?$/);
     await page.evaluate(() => feed(2, true));
     await page.waitForFunction(() => sent.length === 2);
     assert.match(await page.evaluate(() => sent[1].text.replace(/\s/g, '')), /^부모가.*자기아이를.*비교하는것이다/);

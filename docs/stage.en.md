@@ -56,7 +56,7 @@ Also:
 
 ## Voice input
 
-Open ⚙ on `/stage` and select a language and input mode. For Korean, use `한국어`, `계속 듣기` (hands-free), `실시간 받아쓰기` (live captions) and `말끝 자동 조절` (adaptive timing). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
+Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemotron 3.5 Streaming 0.6B` (default single-pass streaming), `한국어`, `계속 듣기` (hands-free) and `말끝 자동 조절` (adaptive timing). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
 
 | Mode | Capture | When the final transcript is ready |
 | --- | --- | --- |
@@ -70,18 +70,17 @@ Open ⚙ on `/stage` and select a language and input mode. For Korean, use `한�
 
 ### On-device models
 
-| Function | Previous Stage | Reference | Browser implementation |
-| --- | --- | --- | --- |
-| Final transcription | Whisper | Cohere Transcribe 2.0 Nano 8-bit, 472 MB | [Nano INT8 ONNX](https://huggingface.co/investguy/cohere-transcribe-2.0-nano-int8-onnx), about 520 MB. Default for new Stage settings. Existing Whisper choices are retained |
-| Live captions | Final text only | Parakeet EOU 120M Core ML, 320 ms | Korean [Zipformer 72M](https://huggingface.co/kangkyu/icefall-asr-ko-streaming-zipformer-72m), 320 ms, 73 MB. English [Parakeet EOU 120M](https://huggingface.co/imbcmdth/parakeet-realtime-eou-120m-onnx), 160 ms, 194 MB |
-| Optional final transcription | Whisper base, small and turbo | Parakeet TDT 0.6B v3 | [TDT v3 INT8 ONNX](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), 667 MB on demand. Automatically detects 25 European languages. Korean is unsupported |
-| Voice activity | Level relative to background noise | Silero VAD v4 | [Silero v4](https://github.com/snakers4/silero-vad/tree/v4.0), 1.8 MB, 32 ms frames, speech probability and level |
-| End of turn | Default 0.8 s pause | EOU tokens | [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn), 9 MB. English live captions also provide EOU tokens |
+| Function | Previous Stage | Browser implementation |
+| --- | --- | --- |
+| **Unified real-time + final STT (default)** | Zipformer 72M (partial) + Cohere Nano (final) | [Nemotron 3.5 Streaming 0.6B INT8](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11) (from [nvidia/nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)), about 651 MiB. 560 ms cache-aware FastConformer-RNNT **single-pass** streaming and final confirmation (40+ languages including Korean, English, Japanese, Chinese and auto, with punctuation) |
+| Alternative STT (optional) | Whisper / Nano / TDT | Whisper base/small/large-v3-turbo, Cohere Transcribe 2.0 Nano INT8 (520 MB), Parakeet TDT 0.6B v3 INT8 (667 MB, European languages only). Non-streaming choices can optionally enable Korean Zipformer 72M (73 MB) or English Parakeet EOU 120M (194 MB) partial captions |
+| Voice activity | Level relative to background noise | [Silero v4](https://github.com/snakers4/silero-vad/tree/v4.0), 1.8 MB, 32 ms frames, speech probability and level |
+| End of turn | Default 0.8 s pause | [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn), 9 MB |
 
-[Parakeet EOU](https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1) supports English. Korean uses separate streaming and turn models. ONNX Runtime Web runs in the PWA via WebAssembly. The size of the downloadable ONNX export includes its auxiliary files. The default Korean models total about 602 MB, plus the bundled VAD and shared WASM (about 27 MB). On lower-memory devices try Whisper base on CPU and disable live captions.
+ONNX Runtime Web runs in the PWA via WebAssembly. The default configuration downloads **Nemotron 3.5 Streaming 0.6B (~651 MiB) + Smart Turn (~9 MB)**, plus the bundled Silero VAD (1.8 MB) and shared WASM (~27 MB). On lower-memory devices try Whisper base on CPU.
 
 - AudioWorklet captures 16 kHz mono. Hands-free preserves up to 704 ms before speech, push-to-talk up to 320 ms when the mic is already open. Button mode supports MediaRecorder on browsers without AudioWorklet.
-- Live captions are temporary. Select Korean or English explicitly to use them. With TDT you can opt into English live captions separately. Only final transcripts can be sent.
+- Partial results appear live above the input box. The default `Nemotron 3.5 Streaming 0.6B` streams in 560 ms cache-aware chunks and flushes only the remaining tail at end-of-turn so the streamed text is sent directly without a second offline pass. Separate partial models (Zipformer / Parakeet EOU) are only used when selecting a non-streaming model.
 - The base silence setting is 0.4–2 s, default 0.8 s. At 288 ms of silence Smart Turn checks up to the last eight seconds. Incomplete phrases get 600 ms more, and completed phrases may finish at 72% of the base time. Short utterances get extra time. A turn lasts at most 28 seconds. Late predictions for earlier pauses are ignored, and fixed timing remains available if the model fails.
 - With `이름을 부를 때만 보내기` enabled, Stage waits for the name (default `아로나`), hides live captions while waiting, and strips the name before sending. The name alone triggers a local reply. Follow-ups can omit it while the admin is working and for an adjustable eight seconds after playback.
 - Workers process microphone audio and partial text locally. Models download from Hugging Face and may need downloading again after cache eviction. Admin communication and host speech synthesis require a network connection. [Model and library credits](../web/public/speech-notices.txt)

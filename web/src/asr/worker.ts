@@ -1,7 +1,8 @@
-// 최종 전사 모델은 워커에서만 불러온다.
+// 음성 인식 모델은 워커에서만 불러온다. Nemotron 은 단일 패스 실시간 스트리밍과 확정을 함께 처리한다.
 import { type AutomaticSpeechRecognitionPipeline, env, pipeline } from '@huggingface/transformers';
 import { type AsrDevice, type AsrModelKey, type FromWorker, type ToWorker, modelOf } from './models';
 import { loadNano } from './nano';
+import { loadNemotron, type StreamingSession } from './nemotron';
 import { loadTdt } from './tdt';
 import type { Progress } from './runtime';
 
@@ -30,6 +31,7 @@ function detectDevice(cpu: boolean): Promise<AsrDevice> {
 
 interface Engine {
   transcribe(audio: Float32Array, language: string): Promise<string>;
+  createStream?: (language: string) => StreamingSession;
   dispose(): Promise<void>;
 }
 
@@ -58,10 +60,13 @@ async function loadWhisper(key: AsrModelKey, device: AsrDevice): Promise<Engine>
   };
 }
 
-// 미리 받기도 인식과 같은 큐에서 실행한다. 사용 중인 모델을 다른 요청이 해제하면 안 된다.
+// 미리 받기·스트리밍·전사를 같은 큐에서 실행한다. 사용 중인 모델을 다른 요청이 해제하면 안 된다.
 let current: { key: AsrModelKey; cpu: boolean; engine: Engine } | null = null;
+let activeStream: { id: number; session: StreamingSession } | null = null;
+
 async function load(key: AsrModelKey, cpu: boolean) {
   if (current?.key === key && current.cpu === cpu) return current.engine;
+  activeStream = null;
   const device = await detectDevice(cpu || !modelOf(key).dtype);
   post({ type: 'device', device });
   await current?.engine.dispose();
@@ -69,9 +74,16 @@ async function load(key: AsrModelKey, cpu: boolean) {
   let temporary = false;
   const progress: Progress = (loaded, total, transient) => {
     temporary ||= !!transient;
-    post({ type: 'progress', model: key, progress: Math.min(99, 100 * loaded / total), loaded, total });
+    post({ type: 'progress', model: key, progress: Math.min(99, (100 * loaded) / total), loaded, total });
   };
-  const engine = key === 'nano' ? await loadNano(progress) : key === 'tdt' ? await loadTdt(progress) : await loadWhisper(key, device);
+  const engine: Engine =
+    key === 'nemotron'
+      ? await loadNemotron(progress)
+      : key === 'nano'
+        ? await loadNano(progress)
+        : key === 'tdt'
+          ? await loadTdt(progress)
+          : await loadWhisper(key, device);
   current = { key, cpu, engine };
   post({ type: 'ready', model: key, device, cpu, temporary });
   return engine;
@@ -83,13 +95,50 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   queue = queue.then(async () => {
     const t0 = performance.now();
     try {
-      const engine = await load(msg.model, msg.cpu);
-      if (msg.type === 'transcribe') {
-        const text = await engine.transcribe(msg.audio, msg.language);
-        post({ type: 'result', id: msg.id, text, ms: Math.round(performance.now() - t0) });
+      switch (msg.type) {
+        case 'load':
+          await load(msg.model, msg.cpu);
+          break;
+        case 'transcribe': {
+          const engine = await load(msg.model, msg.cpu);
+          const text = await engine.transcribe(msg.audio, msg.language);
+          post({ type: 'result', id: msg.id, text, ms: Math.round(performance.now() - t0) });
+          break;
+        }
+        case 'stream-start': {
+          const engine = await load(msg.model, msg.cpu);
+          activeStream = engine.createStream ? { id: msg.streamId, session: engine.createStream(msg.language) } : null;
+          break;
+        }
+        case 'stream-chunk': {
+          if (activeStream?.id !== msg.streamId) break;
+          const text = await activeStream.session.push(msg.audio);
+          if (text !== null && activeStream?.id === msg.streamId) {
+            post({ type: 'partial', streamId: msg.streamId, text });
+          }
+          break;
+        }
+        case 'stream-finish': {
+          if (activeStream?.id === msg.streamId) {
+            const { session } = activeStream;
+            activeStream = null;
+            const text = await session.finish(msg.audio);
+            post({ type: 'result', id: msg.id, text, ms: Math.round(performance.now() - t0) });
+          } else {
+            const engine = await load(msg.model, msg.cpu);
+            const text = msg.audio?.length ? await engine.transcribe(msg.audio, msg.language) : '';
+            post({ type: 'result', id: msg.id, text, ms: Math.round(performance.now() - t0) });
+          }
+          break;
+        }
+        case 'stream-reset': {
+          if (activeStream?.id === msg.streamId) activeStream = null;
+          break;
+        }
       }
     } catch (err) {
-      post({ type: 'error', id: msg.type === 'transcribe' ? msg.id : undefined, message: String((err as Error)?.message ?? err) });
+      const id = msg.type === 'transcribe' || msg.type === 'stream-finish' ? msg.id : undefined;
+      post({ type: 'error', id, message: String((err as Error)?.message ?? err) });
     }
   });
 };

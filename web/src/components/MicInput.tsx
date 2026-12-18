@@ -173,9 +173,10 @@ export function AsrOptions({
   const m = modelOf(settings.model);
   // CPU 로만이면 WASM 모델 (장치 확인 결과와 상관없이)
   const nano = settings.model === 'nano';
+  const autoClean = nano || settings.model === 'nemotron';
   const device = !m.dtype || settings.cpuOnly ? 'wasm' : asr.device;
   const size = device ? m.size[device] : m.size['webgpu-f16'];
-  const ready = asr.ready === settings.model && asr.cpu === settings.cpuOnly && (!extraModels || extraModels.ready);
+  const ready = asr.ready === settings.model && (!m.dtype || asr.cpu === settings.cpuOnly) && (!extraModels || extraModels.ready);
   const progress = loading?.progress ?? extraModels?.progress;
   return (
     <>
@@ -200,7 +201,7 @@ export function AsrOptions({
           <select value={settings.language} onChange={(e) => update({ language: e.target.value })} disabled={busy}>
             {ASR_LANGUAGES.filter((l) => !nano || !l.id || NANO_LANGUAGE[l.id]).map((l) => (
               <option key={l.id} value={l.id}>
-                {nano && !l.id ? '자동' : l.label}
+                {autoClean && !l.id ? '자동' : l.label}
               </option>
             ))}
           </select>

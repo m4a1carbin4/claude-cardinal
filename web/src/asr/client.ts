@@ -1,5 +1,5 @@
-// 음성 입력: 마이크 녹음 + 최종 전사. 워커는 페이지에 하나만 두고 세션 화면들이 같이 씀
-import { type AsrDevice, type AsrModelKey, type FromWorker, defaultAsrLanguage } from './models';
+// 음성 입력: 마이크 녹음 + 단일/최종 전사. 워커는 페이지에 하나만 두고 세션 화면들이 같이 씀
+import { type AsrDevice, type AsrModelKey, type FromWorker, defaultAsrLanguage, modelOf } from './models';
 
 export interface AsrStatus {
   device?: AsrDevice;
@@ -14,7 +14,9 @@ let worker: Worker | null = null;
 let status: AsrStatus = {};
 const listeners = new Set<(s: AsrStatus) => void>();
 const waiting = new Map<number, { resolve: (r: { text: string; ms: number }) => void; reject: (e: Error) => void }>();
+const partialHandlers = new Map<number, (text: string) => void>();
 let nextId = 1;
+let nextStreamId = 1;
 
 function setStatus(patch: Partial<AsrStatus>) {
   status = { ...status, ...patch };
@@ -30,6 +32,7 @@ function getWorker(): Worker {
     worker = null;
     for (const pending of waiting.values()) pending.reject(error);
     waiting.clear();
+    partialHandlers.clear();
     setStatus({ ready: undefined, loading: undefined, error: error.message });
   };
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -43,6 +46,9 @@ function getWorker(): Worker {
         break;
       case 'ready':
         setStatus({ ready: m.model, device: m.device, cpu: m.cpu, loading: undefined, temporary: m.temporary, error: undefined });
+        break;
+      case 'partial':
+        partialHandlers.get(m.streamId)?.(m.text);
         break;
       case 'result':
         waiting.get(m.id)?.resolve({ text: m.text, ms: m.ms });
@@ -67,9 +73,56 @@ export function subscribeAsr(fn: (s: AsrStatus) => void): () => void {
 }
 
 // cpu 를 안 주면 저장된 설정("CPU 로만")을 따름
+export function isAsrReady(model: AsrModelKey, cpu = loadAsrSettings().cpuOnly): boolean {
+  const m = modelOf(model);
+  return status.ready === model && (!m.dtype || status.cpu === cpu);
+}
+
 export function preloadAsr(model: AsrModelKey, cpu = loadAsrSettings().cpuOnly) {
-  if (status.ready === model && status.cpu === cpu) return;
+  if (isAsrReady(model, cpu)) return;
   getWorker().postMessage({ type: 'load', model, cpu });
+}
+
+export interface AsrStream {
+  push: (audio: Float32Array) => void;
+  finish: (tail?: Float32Array) => Promise<{ text: string; ms: number }>;
+  reset: () => void;
+}
+
+// 단일 패스 실시간 스트리밍 모델(Nemotron 등)용 스트림 세션
+export function openAsrStream(
+  model: AsrModelKey,
+  language: string,
+  cpu: boolean,
+  onPartial: (text: string) => void,
+): AsrStream {
+  const streamId = nextStreamId++;
+  let closed = false;
+  partialHandlers.set(streamId, onPartial);
+  getWorker().postMessage({ type: 'stream-start', streamId, model, language, cpu });
+  return {
+    push(audio: Float32Array) {
+      if (closed || !audio.length) return;
+      getWorker().postMessage({ type: 'stream-chunk', streamId, audio }, [audio.buffer]);
+    },
+    finish(tail?: Float32Array) {
+      if (closed) return Promise.resolve({ text: '', ms: 0 });
+      closed = true;
+      partialHandlers.delete(streamId);
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        const transfer: Transferable[] = tail?.length ? [tail.buffer] : [];
+        getWorker().postMessage({ type: 'stream-finish', id, streamId, model, language, cpu, audio: tail }, transfer);
+      });
+    },
+    reset() {
+      if (closed) return;
+      closed = true;
+      partialHandlers.delete(streamId);
+      if (worker) worker.postMessage({ type: 'stream-reset', streamId });
+    },
+  };
 }
 
 export function transcribe(

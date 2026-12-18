@@ -3,17 +3,20 @@ import {
   type AsrSettings,
   type AsrStatus,
   type Recording,
+  isAsrReady,
   loadAsrSettings,
   micSupported,
+  openAsrStream,
   preloadAsr,
   saveAsrSettings,
   startRecording,
   subscribeAsr,
   transcribe,
 } from '../asr/client';
-import { VoiceListener, listenSupported } from '../asr/listen';
+import { type UtterancePayload, VoiceListener, listenSupported } from '../asr/listen';
 import { type LiveModel } from '../asr/live.worker';
 import { LiveInput, type LiveStatus, streamFor } from '../asr/live';
+import { modelOf } from '../asr/models';
 import { audioContext } from '../stage/agent/audio';
 import { AsrOptions } from '../components/MicInput';
 import { stripWake } from './wake';
@@ -46,8 +49,10 @@ const MODES: { id: Mode; label: string; hint: string }[] = [
 ];
 const PTT_IDLE_CLOSE_MS = 60_000; // 누르는 동안: 이만큼 안 쓰면 마이크를 닫음 (다음에 누를 때 다시 엶)
 
+// 단일 스트리밍 모델(Nemotron)은 별도 실시간 워커 모델(Zipformer/Parakeet EOU)을 띄우지 않는다.
+const isSinglePass = (settings: AsrSettings) => Boolean(modelOf(settings.model).streaming);
 // TDT 가 최종 언어를 자동 감지해도 영어 실시간 받아쓰기는 따로 켤 수 있다.
-const liveLanguage = (settings: AsrSettings) => settings.model === 'tdt' ? 'en' : streamFor(settings.language);
+const liveLanguage = (settings: AsrSettings) => isSinglePass(settings) ? undefined : settings.model === 'tdt' ? 'en' : streamFor(settings.language);
 const partialKey = (settings: AsrSettings) => settings.model === 'tdt' ? 'tdtPartial' : 'partial';
 
 const MODEL_MB: Record<LiveModel, number> = { ko: 73, en: 194, turn: 9 };
@@ -125,7 +130,7 @@ export function StageVoice({
   onText: (text: string, send: boolean) => void;
   onWake?: () => void;
 }) {
-  const [asrSettings, setAsrSettings] = useState<AsrSettings>(() => loadAsrSettings('nano'));
+  const [asrSettings, setAsrSettings] = useState<AsrSettings>(() => loadAsrSettings('nemotron'));
   const [vs, setVs] = useState<VoiceSettings>(loadVoice);
   const [asr, setAsr] = useState<AsrStatus>({});
   const [open, setOpen] = useState(false);
@@ -193,17 +198,20 @@ export function StageVoice({
   const level = (v: number) => btn.current?.style.setProperty('--lv', v.toFixed(3));
 
   // 한 마디를 글자로 → onText. send=false 면 입력창에 붙임. vad: 계속 듣기에서 온 마디 (소음 문장 거르기, 호출어)
-  const run = useCallback(async (audio: Float32Array, send: boolean, vad?: { awake: boolean }) => {
-    if (audio.length < 16_000 * 0.3) {
+  const run = useCallback(async (payload: UtterancePayload, send: boolean, vad?: { awake: boolean }) => {
+    if (payload.samples < 16_000 * 0.3) {
+      payload.stream?.reset();
       setNote('너무 짧음');
       return;
     }
-    const secs = audio.length / 16_000; // transcribe 가 버퍼를 워커로 넘겨서 먼저 잼
+    const secs = payload.samples / 16_000; // transcribe/finish 가 버퍼를 워커로 넘겨서 먼저 잼
     const { model, language, cpuOnly } = live.current.asrSettings;
     const id = generation.current;
     setPending((n) => n + 1);
     try {
-      const { text: heard, ms } = await transcribe(audio, model, language, cpuOnly);
+      const { text: heard, ms } = payload.stream
+        ? await payload.stream.finish(payload.audio)
+        : await transcribe(payload.audio, model, language, cpuOnly);
       if (id !== generation.current) return;
       let text = heard;
       if (!text || (vad && isPhantom(text))) {
@@ -308,7 +316,7 @@ export function StageVoice({
       releaseMic();
       try {
         const audio = await r.stop();
-        if (id === generation.current) await run(audio, send);
+        if (id === generation.current) await run({ audio, samples: audio.length }, send);
       } catch (e) {
         if (id === generation.current) setNote('녹음 실패 · ' + (e as Error).message);
       }
@@ -318,10 +326,10 @@ export function StageVoice({
       releaseMic(); // 권한 대기 중 버튼을 뗌
       return;
     }
-    const audio = l.end();
+    const payload = l.end();
     if (ptt) idle.current = setTimeout(releaseMic, PTT_IDLE_CLOSE_MS);
     else releaseMic();
-    void run(audio, send);
+    void run(payload, send);
   }, [releaseMic, run]);
 
   useEffect(() => {
@@ -375,7 +383,7 @@ export function StageVoice({
               if (automatic && live.current.vs.wake && !awakeAtStart) return;
               setPartial(text);
             },
-            onUtterance: (audio) => void run(audio, true, { awake: awakeAtStart }),
+            onUtterance: (payload) => void run(payload, true, { awake: awakeAtStart }),
             onLimit: () => void finishManual(),
             onError: (message) => {
               cancel();
@@ -385,6 +393,12 @@ export function StageVoice({
             signal, ctx: audioContext(),
             vad: automatic ? { endMs: config.endMs, sensitivity: config.sensitivity } : undefined,
             prepareLive,
+            directStream: isSinglePass(settings)
+              ? {
+                  isReady: () => isAsrReady(settings.model, settings.cpuOnly),
+                  start: (onPartial) => openAsrStream(settings.model, settings.language, settings.cpuOnly, onPartial),
+                }
+              : undefined,
             smart: config.smart,
           });
           if (signal.aborted) return l.close();
@@ -469,6 +483,7 @@ export function StageVoice({
   }, [vs.mode, pttDown, pttUp, toggleListen]);
 
   const supported = listenSupported() || (vs.mode === 'click' && micSupported());
+  const singlePass = isSinglePass(asrSettings);
   const stream = listenSupported() ? liveLanguage(asrSettings) : undefined;
   const busy = opening || recording || listening || pending > 0;
   const { models } = liveModels(vs, asrSettings);
@@ -495,8 +510,8 @@ export function StageVoice({
   const state = recording || speaking ? 'recording' : listening && !paused ? 'listening' : '';
   const status =
     paused && listening ? '답변 재생이 끝나면 다시 듣습니다' :
-    loading ? `최종 전사 모델 ${Math.round(loading.progress)}%` :
-    pending > 0 ? `최종 전사 중${pending > 1 ? ` (${pending})` : ''}…` :
+    loading ? `${singlePass ? '실시간 음성 모델' : '최종 전사 모델'} ${Math.round(loading.progress)}%` :
+    pending > 0 ? `${singlePass ? '문장 마무리 중' : '최종 전사 중'}${pending > 1 ? ` (${pending})` : ''}…` :
     preparing ? `${MODEL_NAME[preparing.model]} 준비 중 ${preparing.progress}%` :
     note || asr.error;
 
@@ -522,13 +537,15 @@ export function StageVoice({
               ))}
             </div>
             <div className="small muted">{MODES.find((m) => m.id === vs.mode)?.hint}</div>
-            {stream ? (
+            {singlePass ? (
+              <div className="small muted">단일 모델 실시간 스트리밍 · 말하는 중 0.56초 단위로 표시하고 말끝에 그대로 확정합니다.</div>
+            ) : stream ? (
               <label className="check">
                 <input type="checkbox" checked={vs[partialKey(asrSettings)]} disabled={busy} onChange={(e) => updateVoice({ [partialKey(asrSettings)]: e.target.checked })} />
                 실시간 받아쓰기 · {MODEL_NAME[stream]} ({MODEL_MB[stream]}MB)
               </label>
             ) : (
-              <div className="small muted">실시간 받아쓰기는 한국어 또는 영어를 선택하면 사용할 수 있습니다.</div>
+              <div className="small muted">실시간 받아쓰기는 Nemotron 또는 한국어/영어 보조 모델에서 사용할 수 있습니다.</div>
             )}
             {vs.mode === 'vad' && (
               <>
@@ -573,7 +590,7 @@ export function StageVoice({
                 )}
               </>
             )}
-            <div className="mic-final">최종 전사 · 기기에서 처리</div>
+            <div className="mic-final">{singlePass ? '실시간 · 확정 통합 전사 (기기에서 처리)' : '최종 전사 · 기기에서 처리'}</div>
             <AsrOptions
               settings={asrSettings}
               update={updateAsr}

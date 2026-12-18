@@ -60,7 +60,7 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 
 ## 음성 입력
 
-`/stage`에서 ⚙를 열고 **언어**와 **듣는 방식**을 고른다. 한국어 대화는 `한국어`, `계속 듣기`, `실시간 받아쓰기`, `말끝 자동 조절`을 권장한다. `미리 받기`로 선택한 모델을 먼저 준비할 수 있다. 마이크 권한은 녹음을 시작할 때 요청한다. HTTPS 또는 localhost가 필요하다.
+`/stage`에서 ⚙를 열고 **언어**와 **듣는 방식**을 고른다. 한국어 대화는 `Nemotron 3.5 Streaming 0.6B`(기본, 단일 패스 실시간 스트리밍), `한국어`, `계속 듣기`, `말끝 자동 조절`을 권장한다. `미리 받기`로 선택한 모델을 먼저 준비할 수 있다. 마이크 권한은 녹음을 시작할 때 요청한다. HTTPS 또는 localhost가 필요하다.
 
 | 방식 | 녹음 | 확정한 뒤 |
 | --- | --- | --- |
@@ -74,18 +74,17 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 
 ### 처리 단계와 모델
 
-| 기능 | 이전 스테이지 | 참고 사양 | 브라우저에서 쓰는 구성 |
-| --- | --- | --- | --- |
-| 최종 전사 | Whisper만 지원 | Cohere Transcribe 2.0 Nano 8bit, 472MB | [Nano INT8 ONNX](https://huggingface.co/investguy/cohere-transcribe-2.0-nano-int8-onnx) 약 520MB. 새 설정의 기본값. 기존 Whisper 선택 유지 |
-| 실시간 받아쓰기 | 녹음 뒤 최종 결과만 표시 | Parakeet EOU 120M Core ML, 320ms | 한국어 [Zipformer 72M](https://huggingface.co/kangkyu/icefall-asr-ko-streaming-zipformer-72m) 320ms, 약 73MB. 영어 [Parakeet EOU 120M](https://huggingface.co/imbcmdth/parakeet-realtime-eou-120m-onnx) 160ms, 약 194MB |
-| 대체 최종 전사 | Whisper base/small/turbo | Parakeet TDT 0.6B V3 | [TDT v3 INT8 ONNX](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) 약 667MB, 선택 다운로드. 유럽 25개 언어 자동 감지. 한국어 미지원 |
-| 말소리·무음 | 음량과 배경 소음의 차이 | Silero VAD v4 | [Silero VAD v4](https://github.com/snakers4/silero-vad/tree/v4.0) 약 1.8MB, 32ms 프레임별 음성 확률과 음량을 함께 확인 |
-| 말끝 | 기본 0.8초 대기 | EOU 토큰 | [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) 약 9MB로 쉼마다 대기 시간 조절. 영어 받아쓰기는 EOU 토큰도 활용 |
+| 기능 | 이전 스테이지 | 브라우저에서 쓰는 구성 |
+| --- | --- | --- |
+| **실시간 · 확정 통합 전사 (기본)** | Zipformer 72M(실시간) + Cohere Nano(최종) 2단 | [Nemotron 3.5 Streaming 0.6B INT8](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11) (원본 [nvidia/nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)) 약 651 MiB. 560ms 캐시 인식 FastConformer-RNNT로 **단일 패스** 실시간 표시·말끝 즉시 확정(한국어·영어·일본어·중국어·자동 등 40+개 언어, 문장부호 포함) |
+| 대체 전사 (선택) | Whisper / Nano / TDT | Whisper base/small/large-v3-turbo, Cohere Transcribe 2.0 Nano INT8(520MB), Parakeet TDT 0.6B v3 INT8(667MB, 유럽어 전용). 비스트리밍 모델 선택 시 한국어 Zipformer 72M(73MB) / 영어 Parakeet EOU 120M(194MB) 보조 받아쓰기 선택 가능 |
+| 말소리·무음 | 음량과 배경 소음의 차이 | [Silero VAD v4](https://github.com/snakers4/silero-vad/tree/v4.0) 약 1.8MB, 32ms 프레임별 음성 확률과 음량을 함께 확인 |
+| 말끝 | 기본 0.8초 대기 | [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) 약 9MB로 쉼마다 대기 시간 조절 |
 
-[Parakeet EOU 원본](https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1)은 영어용이다. 한국어는 별도 스트리밍 모델과 말끝 판정을 조합한다. PWA 안에서 ONNX Runtime Web과 WebAssembly를 쓰므로 APK 설치가 필요 없다. 표의 용량과 실제 다운로드 크기는 내보낸 형식과 부속 파일에 따라 다르다. 한국어 기본 세 모델은 약 602MB이며 앱에서 제공하는 VAD와 공통 WASM(약 27MB)이 별도다. 기기 메모리가 부족하면 Whisper base를 CPU로 선택하고 실시간 받아쓰기를 끌 수 있다.
+PWA 안에서 ONNX Runtime Web과 WebAssembly를 쓰므로 APK 설치가 필요 없다. 기본 구성은 **Nemotron 3.5 Streaming 0.6B(약 651 MiB) + Smart Turn(약 9MB)**이며 앱 번들의 Silero VAD(1.8MB)와 공통 WASM(약 27MB)이 별도다. 기기 메모리가 부족하면 Whisper base를 CPU로 선택할 수 있다.
 
 - 수음은 AudioWorklet에서 16kHz 모노로 변환한다. 계속 듣기는 발화 앞 최대 704ms, 누르는 동안은 이미 열린 마이크에서 최대 320ms를 포함한다. AudioWorklet이 없는 브라우저는 버튼 모드에서 MediaRecorder로 녹음한다.
-- 부분 결과는 입력창 위에 임시 표시한다. 언어를 한국어 또는 영어로 지정하면 쓸 수 있다. TDT는 영어 받아쓰기를 따로 켤 수 있다. 전송에는 최종 전사만 쓴다. 자동 전송을 끈 버튼 모드도 직접 보내기 전까지 입력창에만 남는다.
+- 부분 결과는 입력창 위에 실시간 표시한다. 기본 모델 `Nemotron 3.5 Streaming 0.6B`는 560ms 단위로 캐시를 이어 가며 실시간으로 전사하고, 말끝이 확정되면 남은 꼬리만 플러시해 같은 모델 결과를 그대로 확정 전송한다(별도 재전사 없음). 비스트리밍 모델(Whisper/Nano/TDT)을 고른 경우에만 기존 보조 받아쓰기(Zipformer/Parakeet EOU)를 따로 켤 수 있다. 자동 전송을 끈 버튼 모드도 직접 보내기 전까지 입력창에만 남는다.
 - 말끝은 기본 0.8초, 조절 범위는 0.4~2초다. 0.288초 쉬면 최근 최대 8초를 판정한다. 이어 말할 가능성이 높으면 0.6초 더 기다리고 끝날 가능성이 높으면 기본 시간의 72%까지 줄인다. 짧은 말에는 여유를 두고 한 마디는 최대 28초다. 예측이 늦거나 실패하면 기본 규칙을 쓰고 다시 말하기 시작한 뒤 도착한 이전 판정은 버린다.
 - `이름을 부를 때만 보내기`를 켜면 호출어(기본 `아로나`)를 확인한 뒤 떼고 보낸다. 대기 중에는 부분 결과를 숨긴다. 이름만 부르면 스테이지가 직접 응답한다. 답변을 기다리는 동안과 재생 후 기본 8초 동안 이름 없이 이어 말할 수 있다.
 - 음성 인식은 브라우저 워커에서 처리한다. 마이크 원본과 부분 결과는 서버로 보내지 않는다. 외부 모델은 처음에 Hugging Face에서 받고 브라우저 캐시에 저장한다. 저장 공간이 부족하거나 캐시가 삭제되면 다시 받을 수 있다. 관리자 통신과 아래의 호스트 음성 합성에는 네트워크가 필요하다. [모델·라이브러리 출처](../web/public/speech-notices.txt)
