@@ -406,6 +406,9 @@ async function launch(
     ];
     agentEnv = [
       ...agy.hookEnv(hdir),
+      // tmux 세션엔 SSH_CONNECTION 이 없어 agy 가 OS 키링(KWallet 등)에서 토큰을 찾음.
+      // 데스크톱 로그인이 없으면 키링이 안 떠서 매번 재로그인을 요구하므로, SSH 터미널 로그인과 같은 파일 토큰을 쓰게 함
+      'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1',
       // 카디널 MCP 다리(agy-mcp.ts)가 쓰는 주소·키. 없으면 다리는 도구 없는 빈 서버
       ...(mcp ? [`CARDINAL_MCP_URL=${mcp.url}`, `CARDINAL_MCP_KEY=${mcp.key}`] : []),
     ];
