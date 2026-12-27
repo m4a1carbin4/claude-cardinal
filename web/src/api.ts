@@ -150,6 +150,14 @@ export function driveFileUrl(path: string, download = false): string {
   return `/api/drive/file?${q}`;
 }
 
+// 토큰이 필요한 GET 주소 (<a href>, <img> 용이라 토큰은 쿼리로)
+export function authUrl(path: string, params: Record<string, string> = {}): string {
+  const q = new URLSearchParams(params);
+  if (token) q.set('token', token);
+  const qs = q.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
 // 파일 올리기 + 진행률 (fetch 는 업로드 진행률을 못 줘서 XHR).
 // to: 드라이브 폴더면 그 안에, {session} 이면 그 세션의 첨부 폴더(attachments/)에
 export function uploadFiles(

@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS ingest_offsets (
 CREATE TABLE IF NOT EXISTS routes (           -- 어떤 채널 이벤트를 어떤 세션에 넘길지
   id          INTEGER PRIMARY KEY,
   session_id  TEXT NOT NULL REFERENCES sessions(id),
-  platform    TEXT NOT NULL DEFAULT '*',        -- discord | slack | local | *
+  platform    TEXT NOT NULL DEFAULT '*',        -- discord | slack | stage | local | * (* 에 stage 는 안 들어감)
   channel     TEXT,                             -- 채널 이름 또는 ID. NULL = 아무 채널
   trigger     TEXT,                             -- NULL = 모든 메시지
   match       TEXT NOT NULL DEFAULT 'prefix',   -- prefix | contains | regex | mention
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS replies (          -- 세션 → 채널 답장 기록
   id            INTEGER PRIMARY KEY,
   event_id      TEXT NOT NULL REFERENCES channel_events(id),
   session_id    TEXT,
-  source        TEXT NOT NULL,                  -- tool (cardinal reply) | auto
+  source        TEXT NOT NULL,                  -- tool (cardinal reply) | auto | import (예전 스테이지 기록)
   text          TEXT NOT NULL,
   files         TEXT NOT NULL DEFAULT '[]',
   status        TEXT NOT NULL,                  -- sent | failed
@@ -483,6 +483,16 @@ class DB:
         for r in rows:
             r["replies"] = self.q("SELECT * FROM replies WHERE event_id=? AND status='sent' ORDER BY id", (r["id"],))
         return rows
+
+    def channel_timeline(self, platform: str, channel_id: str, n: int, before: dict | None = None) -> list[dict]:
+        """한 채널의 최근 대화 n개 (오래된 것부터): 받은 이벤트(+ 나간 답장, kind=event)와 세션이 먼저 보낸 글(kind=post).
+        before 를 주면 그 이벤트보다 먼저 것만"""
+        end = before or {"id": "", "platform": platform, "channel_id": channel_id, "received_at": "9999"}
+        events = [{**e, "kind": "event"} for e in self.event_history(end, n)]
+        posts = [{**p, "kind": "post"} for p in self.q(
+            "SELECT * FROM channel_posts WHERE platform=? AND ltrim(trim(channel), '#')=? AND status='sent' AND created_at<=?"
+            " ORDER BY created_at DESC, id DESC LIMIT ?", (platform, channel_id, end["received_at"], n))[::-1]]
+        return sorted(events + posts, key=lambda x: x.get("received_at") or x["created_at"])[-n:]
 
     def send_routes(self, session_id: str) -> list[dict]:
         """이 세션이 직접 보낼 수 있는 라우트: 켜져 있고, 직접 보내기 허용, 채널과 플랫폼이 정해진 것"""

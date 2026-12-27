@@ -7,7 +7,7 @@ export type Phase = 'dead' | 'starting' | 'working' | 'waiting' | 'done' | 'inte
 export interface Route {
   id: number;
   session_id: string;
-  platform: 'discord' | 'slack' | 'local' | '*';
+  platform: 'discord' | 'slack' | 'stage' | 'local' | '*'; // * 에 stage 는 안 들어감
   channel: string | null;
   trigger: string | null;
   match: 'prefix' | 'contains' | 'regex' | 'mention';
@@ -209,7 +209,7 @@ export interface Reply {
   id: number;
   event_id: string;
   session_id: string | null;
-  source: 'tool' | 'auto';
+  source: 'tool' | 'auto' | 'import';
   text: string;
   files: { filename: string; size: number; content_type: string | null }[];
   status: 'sent' | 'failed';
@@ -270,7 +270,7 @@ export interface AdminAgentInfo {
 
 export interface Health {
   ok: boolean;
-  channels: { local: string; discord: string; slack?: string };
+  channels: { local: string; discord: string; slack?: string; stage?: string };
   sessions: number;
   sdk?: { enabled: boolean; default_backend: Backend; alive: number };
   admin?: {

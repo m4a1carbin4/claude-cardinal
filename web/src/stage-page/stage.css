@@ -25,6 +25,9 @@ body {
 body.chat-open #stage {
   right: var(--chat-w);
 }
+body.drive-open #stage {
+  left: var(--chat-w);
+}
 
 .st-chat {
   position: fixed;
@@ -40,6 +43,13 @@ body.chat-open #stage {
   padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
   background: rgb(255 255 255 / 0.96);
   box-shadow: -4px 0 18px rgb(0 0 0 / 0.22);
+}
+
+/* 왼쪽 드라이브 패널: 폭과 접히는 방식은 대화 패널과 같고 자리만 왼쪽 */
+.st-drive {
+  right: auto;
+  left: 0;
+  box-shadow: 4px 0 18px rgb(0 0 0 / 0.22);
 }
 
 .st-head {
@@ -87,15 +97,13 @@ body.chat-open #stage {
   color: #fff;
   font-weight: 600;
 }
-.st-agent.exhausted {
-  border-color: #d97706;
-  background: #fef3c7;
-  color: #92400e;
-}
-.st-agent.on.exhausted {
-  background: #c2410c;
-  border-color: #c2410c;
-  color: #fff;
+/* 안 보고 있는 채널에 새 메시지 */
+.st-agent.unread::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e5484d;
 }
 .st-mini {
   padding: 2px 7px;
@@ -120,14 +128,18 @@ body.chat-open #stage {
 .dot.ok {
   background: #2f9d5f;
 }
-.dot.busy {
-  background: #d98a00;
+
+.st-logs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
-.dot.warn {
-  background: #c2410c;
+.st-log[hidden] {
+  display: none;
 }
 
-/* 대화 목록 (ChatGPT 식): 내 말은 오른쪽 둥근 말풍선, 관리자 답은 왼쪽 글 (말풍선 없이) */
+/* 대화 목록 (ChatGPT 식): 내 말은 오른쪽 둥근 말풍선, 세션 답은 왼쪽 글 (말풍선 없이) */
 .st-log {
   flex: 1;
   overflow-y: auto;
@@ -139,8 +151,8 @@ body.chat-open #stage {
   scroll-behavior: smooth;
   overscroll-behavior: contain;
 }
-.st-log:has(> .typing:only-child)::before {
-  content: '관리자에게 말을 걸어 보세요';
+.st-log:empty::before {
+  content: '말을 걸어 보세요';
   margin: auto;
   color: #8a94ab;
   font-size: 13px;
@@ -155,6 +167,32 @@ body.chat-open #stage {
   color: #1d2b45;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.msg .state {
+  display: block;
+  margin-top: 2px;
+  color: #6a7590;
+  font-size: 11px;
+  text-align: right;
+}
+.msg .state.failed {
+  color: #b3261e;
+}
+.msg .files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.msg .files a {
+  color: #3b5bab;
+  word-break: break-all;
+}
+.msg .files img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  border-radius: 8px;
 }
 .msg.admin {
   align-self: flex-start;
@@ -205,7 +243,7 @@ body.chat-open #stage {
   white-space: pre;
 }
 
-/* 가운데 작은 알림 (승계·확인 대기·실패 등) */
+/* 가운데 작은 알림 */
 .note {
   align-self: center;
   max-width: 92%;
@@ -221,32 +259,6 @@ body.chat-open #stage {
   background: #fdf1e3;
   color: #8a4b12;
 }
-.note.failover {
-  background: #fff4e5;
-  color: #9a3412;
-  font-weight: 500;
-}
-
-/* 관리자가 일하는 동안 점 셋 */
-.typing {
-  display: flex;
-  gap: 4px;
-  align-self: flex-start;
-  padding: 4px 2px;
-}
-.typing[hidden] {
-  display: none;
-}
-.typing i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #9aa6c4;
-  animation: st-bounce 1s infinite ease-in-out;
-}
-.typing i:nth-child(2) { animation-delay: 0.15s; }
-.typing i:nth-child(3) { animation-delay: 0.3s; }
-
 /* 설정은 평소엔 접어 둠 */
 .st-settings {
   flex: none;
@@ -294,6 +306,9 @@ body.chat-open #stage {
 }
 body.chat-open .st-say {
   right: calc(var(--chat-w) + 12px);
+}
+body.drive-open .st-say {
+  left: calc(var(--chat-w) + 12px);
 }
 .st-say:focus-within {
   border-color: #2f5fd0;
@@ -551,12 +566,24 @@ body:not(.chat-open) .panel-toggle {
   font: inherit;
   cursor: pointer;
 }
+.panel-toggle.drive-toggle,
+body:not(.chat-open) .panel-toggle.drive-toggle {
+  right: auto;
+  left: 12px;
+}
+body.drive-open .panel-toggle.drive-toggle {
+  left: calc(var(--chat-w) + 12px);
+}
 /* 좁은 화면은 늘 오른쪽 위 (위 기본 규칙보다 뒤에 있어야 이김) */
 @media (max-width: 700px) {
   .panel-toggle,
   body:not(.chat-open) .panel-toggle {
     right: 12px;
     top: 10px;
+  }
+  .panel-toggle.drive-toggle,
+  body.drive-open .panel-toggle.drive-toggle {
+    left: 12px;
   }
 }
 
@@ -568,6 +595,9 @@ body:not(.chat-open) .panel-toggle {
   body.chat-open #stage {
     right: 0;
   }
+  body.drive-open #stage {
+    left: 0;
+  }
   /* 열린 패널은 화면을 덮되, 아래 입력창은 그대로 보이게 그만큼 비워 둠 */
   .st-chat {
     padding-top: 52px;
@@ -576,6 +606,9 @@ body:not(.chat-open) .panel-toggle {
   }
   body.chat-open .st-say {
     right: 8px;
+  }
+  body.drive-open .st-say {
+    left: 8px;
   }
   .st-say {
     left: 8px;
@@ -622,100 +655,122 @@ body.chat-open .st-echo { display: none; }
   transform: none;
 }
 
-/* 관리자 활동 배지: 캐릭터 머리 옆. 위치는 activity.ts 가 정함 */
-.st-activity {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 12;
+/* 드라이브 패널 안 (drive.tsx) */
+.dr,
+.dr-preview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dr-crumbs {
+  overflow-wrap: anywhere;
+  color: #8a94ab;
+}
+.dr-crumbs button {
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: #3b5bab;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dr-crumbs button:disabled {
+  color: #1d2b45;
+  font-weight: 600;
+  cursor: default;
+}
+.dr-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dr-bar input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid #c9d1e4;
+  border-radius: 6px;
+  font: inherit;
+}
+.dr-bar a {
+  text-decoration: none;
+}
+.dr-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.dr-list button {
   display: flex;
   align-items: center;
   gap: 7px;
-  max-width: min(220px, calc(100% - 16px));
-  padding: 6px 12px 6px 9px;
-  border-radius: 999px;
-  background: rgb(20 32 58 / 0.86);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+  width: 100%;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-
-.st-activity.show {
-  opacity: 1;
+.dr-list button:hover {
+  background: #e8ecf8;
 }
-
-.st-activity__label {
+.dr-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.st-activity__icon {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.dr-size {
+  color: #6a7590;
+  font-size: 11px;
 }
-
-/* 생각 중: 점 셋이 차례로 튐 */
-.st-activity__icon.dots {
-  width: auto;
-  gap: 3px;
+.dr-empty {
+  margin: 0;
+  padding: 10px 6px;
+  color: #6a7590;
+  font-size: 12px;
 }
-.st-activity__icon.dots i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #9db8ff;
-  animation: st-bounce 1s infinite ease-in-out;
+.dr-empty.err {
+  color: #b3261e;
 }
-.st-activity__icon.dots i:nth-child(2) { animation-delay: 0.15s; }
-.st-activity__icon.dots i:nth-child(3) { animation-delay: 0.3s; }
-
-/* 도구 쓰는 중: 도는 고리 */
-.st-activity__icon.spin {
-  border: 2.5px solid rgb(157 184 255 / 0.3);
-  border-top-color: #9db8ff;
-  border-radius: 50%;
-  box-sizing: border-box;
-  animation: st-spin 0.8s linear infinite;
+.dr-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-
-/* 답 필요: 주황색으로 두근거림 */
-.st-activity[data-kind='waiting'] {
-  background: #c97a12;
-  animation: st-pulse 1.2s infinite ease-in-out;
+.dr-view img,
+.dr-view video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  border-radius: 6px;
 }
-.st-activity__icon.bang {
-  border-radius: 50%;
-  background: #fff;
-  color: #c97a12;
-  font-weight: 800;
-  line-height: 1;
+.dr-view audio {
+  width: 100%;
 }
-
-@keyframes st-bounce {
-  0%, 80%, 100% { transform: translateY(0); opacity: 0.5; }
-  40% { transform: translateY(-4px); opacity: 1; }
+.dr-view iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
 }
-@keyframes st-spin {
-  to { transform: rotate(360deg); }
-}
-@keyframes st-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgb(201 122 18 / 0.6); }
-  50% { box-shadow: 0 0 0 8px rgb(201 122 18 / 0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .st-activity__icon.dots i,
-  .st-activity__icon.spin,
-  .st-activity[data-kind='waiting'] {
-    animation: none;
-  }
+.dr-text {
+  margin: 0;
+  color: #1d2b45;
+  font: 12px/1.55 ui-monospace, 'SF Mono', Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

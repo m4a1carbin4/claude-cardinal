@@ -24,6 +24,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .channel.base import OutboundFile
+from .channel.stage_adapter import check_route as check_stage_route
 from .config import Settings
 from .db import DB
 from .drive import Drive, DriveError
@@ -205,7 +206,7 @@ class CardinalMcp:
                 "채널 이벤트([cardinal:event <ID>])가 온 채널의 이전 대화를 한 번에 여러 개 불러오기 (오래된 것부터, 각 이벤트에 나간 답장 포함). "
                 "n: 개수 (기본·최대 = 그 이벤트를 넘긴 라우트의 history 설정, 이벤트 메시지에 적혀 있음). scope: auto(기본: 스레드 안 이벤트면 그 스레드, 아니면 채널) | thread | channel (슬랙에서 직접 가져올 때). 필요할 때만 쓰고 한 번에 필요한 만큼 가져옴"))
             srv.add_tool(self.router_send_targets, name="router_send_targets", description=(
-                "내가 외부 채널(디스코드·슬랙)로 직접 메시지를 보낼 수 있는 곳 (라우트에 직접 보내기가 허용되고 채널이 정해진 것). 없으면 빈 목록"))
+                "내가 외부 채널(디스코드·슬랙·스테이지)로 직접 메시지를 보낼 수 있는 곳 (라우트에 직접 보내기가 허용되고 채널이 정해진 것). 없으면 빈 목록"))
             srv.add_tool(self.router_send, name="router_send", description=(
                 "이벤트 답장이 아니라 채널에 **새 메시지**를 보냄 (알림·공지·보고). router_send_targets 에 나온 채널로만 보낼 수 있음. "
                 "channel: 그 목록의 채널 이름 또는 ID, platform: 같은 이름이 여러 플랫폼에 있을 때만. "
@@ -276,15 +277,15 @@ class CardinalMcp:
             "끝난 세션 다시 띄우기. SDK 세션은 resume=true(기본)면 마지막 대화를 이어서, false 면 새 대화. "
             "tmux 세션은 tmux 가 없어진 것만 같은 대화로 (cardinal revive)"))
         a.add_tool(self.route_list, name="route_list", description=(
-            "채널 라우트 목록 (어떤 디스코드·슬랙·local 메시지를 어느 세션에 넘기는지). session 을 주면 그 세션 것만"))
+            "채널 라우트 목록 (어떤 디스코드·슬랙·스테이지·local 메시지를 어느 세션에 넘기는지). session 을 주면 그 세션 것만"))
         a.add_tool(self.route_add, name="route_add", description=(
-            "세션에 채널 라우트 추가. platform: discord|slack|local|*, channel: 채널 이름 또는 ID (없으면 아무 채널), "
+            "세션에 채널 라우트 추가. platform: discord|slack|stage|local|* (* 에 stage 는 안 들어감), channel: 채널 이름 또는 ID (없으면 아무 채널, stage 는 claude|agy|codex), "
             "match: prefix|contains|regex|mention, trigger: 없으면 모든 메시지 (mention 은 안 씀), "
             "auto_reply: 턴 끝나면 마지막 응답을 서버가 대신 답장, allow_bots: 다른 봇·웹훅 메시지도 받음, "
             "history: 에이전트가 event_history 로 한 번에 불러올 수 있는 이전 이벤트 수 상한 (0=못 불러옴, 최대 100), history_source: slack(기본, 슬랙에서 직접·안 되면 db) | db(카디널 기록만), allow_send: 이 세션이 router_send 로 이 라우트의 채널에 직접 메시지를 보낼 수 있게 (channel 과 platform 지정 필수)"))
         a.add_tool(self.route_delete, name="route_delete", description="채널 라우트 지우기 (route_list 의 id)")
         a.add_tool(self.server_status, name="server_status", description=(
-            "서버 상태: 주소, SDK 모드, 채널(discord/slack/local) 연결 상태, 세션 수(살아있는/전체)"))
+            "서버 상태: 주소, SDK 모드, 채널(discord/slack/stage/local) 연결 상태, 세션 수(살아있는/전체)"))
         a.add_tool(self.event_list, name="event_list", description=(
             "최근 채널 이벤트(외부에서 온 메시지)와 어느 세션에 전달됐는지/실패했는지. limit 기본 20"))
 
@@ -580,8 +581,10 @@ class CardinalMcp:
                         history: int = 0, history_source: str = "slack", allow_send: bool = False,
                         ctx: Context = None) -> str:
         self._caller(ctx)
-        if platform not in ("discord", "slack", "local", "*"):
-            raise ToolError("platform 은 discord, slack, local, * 중 하나")
+        if platform not in ("discord", "slack", "stage", "local", "*"):
+            raise ToolError("platform 은 discord, slack, stage, local, * 중 하나")
+        if why := check_stage_route(platform, channel):
+            raise ToolError(why)
         if match not in ("prefix", "contains", "regex", "mention"):
             raise ToolError("match 는 prefix, contains, regex, mention 중 하나")
         if not 0 <= history <= 100:
@@ -594,6 +597,7 @@ class CardinalMcp:
                                                          "match": match, "auto_reply": auto_reply, "allow_bots": allow_bots,
                                                          "history": history, "history_source": history_source,
                                                          "allow_send": allow_send})
+        await self.router.routes_changed()
         return _json(r)
 
     async def route_delete(self, route_id: int, ctx: Context = None) -> str:
@@ -601,6 +605,7 @@ class CardinalMcp:
         if not self.db.one("SELECT id FROM routes WHERE id=?", (route_id,)):
             raise ToolError(f"모르는 라우트: {route_id}")
         self.db.delete_route(route_id)
+        await self.router.routes_changed()
         return "지움"
 
     async def server_status(self, ctx: Context = None) -> str:

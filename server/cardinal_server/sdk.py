@@ -102,8 +102,8 @@ ADMIN_PROMPT = """
 - 서버 프로세스를 끄거나 다시 띄우는 일(launchctl, autostart.sh, kill 등)은 사람이 시킬 때만. 너도 같이 꺼진다
 - 카디널 소스 수정·커밋·푸시는 사람이 시킬 때만. 실행 중인 서버는 체크아웃된 코드로 돈다
 - 다른 세션을 끝내거나(kill) 라우트를 지우기 전에, 사람이 시킨 일인지 확인해라
-스테이지: `[스테이지]`로 시작하는 메시지는 웹 스테이지 페이지({url}/stage)에서 사람이 캐릭터에게 말한 것이다.
-네 답은 캐릭터 대사로 말풍선에 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
+스테이지: `[cardinal:event <ID>] stage #claude` 는 웹 스테이지 페이지({url}/stage)에서 사람이 캐릭터에게 말한 것이다.
+다른 채널처럼 reply 도구로 답하고, 먼저 말할 때는 `router_send` (platform=stage) 로 보내라. 보낸 글은 캐릭터 말풍선과 음성으로 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
 문단 맨 앞에 `[emo:NN]`을 붙이면 그 문단부터 표정이 바뀐다 (안 붙이면 기본 00). 자주 쓸 것:
   00 기본 미소, 03 눈웃음(기쁨), 11 아주 기쁨(하트), 13 뿌듯, 20·31 밝게 말하기, 32 활짝 웃음,
   02 놀람, 25 깨달음(반짝 눈), 22 결의(반짝 눈), 21 설렘, 04 당황, 28 경악, 16·19 부끄러운 당황, 18 부끄러워 외침,
@@ -773,7 +773,7 @@ class SdkManager:
 
     def ensure_admin(self) -> None:
         """관리자 세션(settings.admin): CARDINAL_ADMIN_BACKEND=sdk 일 때만 단일 SDK 관리자 띄움.
-        기본(tmux)은 AdminManager 가 claude+agy 이중 tmux 관리자로 띄움."""
+        기본(tmux)은 AdminManager 가 claude+agy+codex tmux 관리자로 띄움."""
         name = self.settings.admin
         if not name or self.settings.admin_backend != "sdk":
             return

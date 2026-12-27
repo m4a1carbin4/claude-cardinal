@@ -8,8 +8,9 @@
 
 The section below describes the legacy single SDK admin. By default the server instead starts **three tmux master sessions** in the Cardinal repo (the Korean [admin-session.md](admin-session.md) has the full description):
 
-- `<CARDINAL_ADMIN>-claude` (Claude Code), `<CARDINAL_ADMIN>-agy` (Antigravity CLI) and `<CARDINAL_ADMIN>-codex` (OpenAI Codex CLI, skipped alone when `codex` isn't on PATH — see [Codex sessions](session-system.en.md#codex-sessions-codex)). Reserved names; all have `/mcp/admin` rights and share the drive folder `/sessions/<base>` (`NOTES.md`, `stage-history.md`).
-- The stage picks which one to talk to (`Claude · 아로나` / `agy · 프라나` / `codex · 코덱스`). Automatic failover on a usage limit is `claude → agy`; `codex` is a manual pick or manual handover target.
+- `<CARDINAL_ADMIN>-claude` (Claude Code), `<CARDINAL_ADMIN>-agy` (Antigravity CLI) and `<CARDINAL_ADMIN>-codex` (OpenAI Codex CLI, skipped alone when `codex` isn't on PATH — see [Codex sessions](session-system.en.md#codex-sessions-codex)). Reserved names; all have `/mcp/admin` rights and share the drive folder `/sessions/<base>` (`NOTES.md`; `stage-history.*` is an archive of the old stage).
+- Each one gets a default route to its own [stage](stage.en.md) channel (`claude` / `agy` / `codex`) and talks there like on any other channel (`[cardinal:event …]` → `reply`), with a separate history per channel.
+- There is no automatic failover on a usage limit. Switch channels on the stage yourself (`agy · 프라나`); sessions hand work over through `NOTES.md` and `channel_post`.
 
 ## How it starts
 

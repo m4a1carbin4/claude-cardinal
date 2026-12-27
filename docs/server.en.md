@@ -220,6 +220,7 @@ Actual offsets after testing: `helper` read up to 3668 bytes, `auto` up to 733 b
 | Discord message | `on_message`, `discord_adapter.py:41` | `InboundMessage(platform="discord", …)` |
 | `POST /api/channel/inbound` | `app.py:565` | `InboundMessage(platform="local", …)` |
 | `{"type":"message",…}` on `/ws/channel` | `app.py:707` | `InboundMessage(platform="local", …)`, attachments as base64 |
+| `{"type":"send",…}` on `/ws/stage` | `ws_stage`, `app.py` | `InboundMessage(platform="stage", …)`. [Stage](stage.en.md#channels) |
 
 What the Discord adapter fills in:
 
@@ -256,7 +257,7 @@ InboundMessage
 
 Checked in order; any miss rejects the route:
 
-1. `platform`: `*` or equal to the message's platform.
+1. `platform`: `*` or equal to the message's platform. Stage messages only match routes that say `stage` (not `*`).
 2. `channel`: empty passes. Otherwise, with any leading `#` stripped, it must equal `channel_name` or `channel_id`.
 3. By `match`:
 

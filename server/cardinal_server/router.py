@@ -37,6 +37,9 @@ def clean(s: str | None) -> str | None:
 
 def match_route(route: dict, msg: InboundMessage) -> tuple[bool, str]:
     """라우트 조건에 맞으면 (True, 트리거 뗀 본문)"""
+    # 스테이지는 캐릭터(세션)와 하는 1:1 대화라 platform=stage 로 콕 집은 라우트만. '*' 로는 안 감
+    if msg.platform == "stage" and route["platform"] != "stage":
+        return False, ""
     if route["platform"] not in ("*", msg.platform):
         return False, ""
     if msg.from_bot and not route.get("allow_bots"):
@@ -64,6 +67,11 @@ def match_route(route: dict, msg: InboundMessage) -> tuple[bool, str]:
             log.warning("라우트 %s 정규식 오류: %s", route["id"], trigger)
             return False, ""
     return False, ""
+
+
+# 스테이지 이벤트에 붙는 한 줄 (캐릭터 말풍선·음성으로 나가서 보통 채널과 말투가 다름). 표정 전체 목록은 docs/stage.md
+STAGE_HINT = ("스테이지 답: 말풍선·음성으로 나가니 짧게 말하듯, 마크다운 없이. "
+              "문단 앞 [emo:NN] 은 표정 (00 미소 03 기쁨 02 놀람 04 당황 06 울먹 22 결의)")
 
 
 def _safe_name(name: str) -> str:
@@ -102,6 +110,8 @@ def format_delivery(ev: dict, route: dict, body: str, cli_path: Path) -> str:
             lines.append(f"이전 대화: mcp__cardinal__event_history 도구 (event_id={ev['id']}, n=가져올 개수, 최대 {hist})")
         else:
             lines.append(f"이전 대화: {cli_path} history {ev['id']} [n]  (n=가져올 개수, 최대 {hist})")
+    if ev["platform"] == "stage":
+        lines.append(STAGE_HINT)
     if route.get("auto_reply"):
         lines.append("이 이벤트는 턴이 끝나면 마지막 응답이 자동으로 답장됨. 따로 보내고 싶으면 아래 도구 사용.")
     if mcp:
@@ -121,6 +131,9 @@ def _clip_item(i: dict) -> dict:
 
 
 def _history_item(e: dict) -> dict:
+    if e.get("kind") == "post":  # 세션이 router_send 로 먼저 보낸 글
+        return {"id": f"post_{e['id']}", "at": e["created_at"], "author": e["session_name"], "text": _clip(e["text"]),
+                "sent_by": "router_send"}
     item = {"id": e["id"], "at": e["received_at"], "author": clean(e.get("author")), "text": _clip(e.get("content"))}
     if e.get("source_ts"):
         item["ts"] = e["source_ts"]
@@ -205,6 +218,7 @@ class Router:
             ev["attachments"] = await self._save_attachments(ev["id"], msg)
             self.db.set_event_attachments(ev["id"], ev["attachments"])
 
+        await self._hook(ev["platform"], "on_event", ev, sorted({r["session_name"] for r, _ in matched}))
         delivered_to = set()
         for route, body in matched:
             sid = route["session_id"]
@@ -219,11 +233,13 @@ class Router:
     async def _deliver(self, ev: dict, route: dict, body: str) -> None:
         sid, name = route["session_id"], route["session_name"]
         if route["session_state"] not in DELIVERABLE_STATES:
-            self.db.add_delivery(ev["id"], sid, route["id"], "failed", f"세션 상태 {route['session_state']}")
+            error = f"세션 상태 {route['session_state']}"
+            self.db.add_delivery(ev["id"], sid, route["id"], "failed", error)
+            await self._delivery_changed(ev, name, "failed", error)
             return
         text = format_delivery(ev, route, body, self.settings.cli)
         did = self.db.start_delivery(ev["id"], sid, route["id"])
-        await self.publish({"type": "delivery", "event_id": ev["id"], "session": name, "status": "pending"})
+        await self._delivery_changed(ev, name, "pending")
         status, error = "sent", None
         # 한 세션엔 하나씩. auto_reply 는 답장까지 한 사이클이 끝나야 다음 이벤트로
         async with self._session_locks.setdefault(sid, asyncio.Lock()):
@@ -254,7 +270,26 @@ class Router:
                 log.warning("전달 실패 %s → %s: %s", ev["id"], name, e)
                 status, error = "failed", str(e)
                 self.db.finish_delivery(did, status, error)
-        await self.publish({"type": "delivery", "event_id": ev["id"], "session": name, "status": status})
+        await self._delivery_changed(ev, name, status, error)
+
+    async def _delivery_changed(self, ev: dict, session: str, status: str, error: str | None = None) -> None:
+        await self.publish({"type": "delivery", "event_id": ev["id"], "session": session, "status": status, "error": error})
+        await self._hook(ev["platform"], "on_delivery", ev, session, status, error)
+
+    async def _hook(self, platform: str, name: str, *args) -> None:
+        """어댑터가 원하면(스테이지) 이벤트·전달 결과도 알려 줌. 여기서 나는 오류로 전달을 막지는 않음"""
+        fn = getattr(self.adapters.get(platform), name, None)
+        if fn is None:
+            return
+        try:
+            await fn(*args)
+        except Exception:
+            log.exception("%s %s 실패", platform, name)
+
+    async def routes_changed(self) -> None:
+        """라우트나 세션이 바뀜 → 연결된 세션을 보여 주는 어댑터에 알림"""
+        for platform in list(self.adapters):
+            await self._hook(platform, "on_routes_changed")
 
     # ---------- 채널로 직접 보내기 (이벤트 답장이 아님) ----------
 
@@ -338,7 +373,9 @@ class Router:
                 why = getattr(getattr(e, "response", None), "get", lambda *_: None)("error") or str(e)
                 log.warning("플랫폼 이전 대화 실패 %s: %s → 기록으로 대신", event_id, why)
                 out["note"] = f"{ev['platform']} 에서 직접 못 가져와서 카디널이 받아 둔 기록으로 대신함 ({why})"
-        events = self.db.event_history(ev, n)
+        # 스테이지는 카디널이 곧 플랫폼이라 세션이 먼저 보낸 글(router_send)까지 기록에 다 있음
+        events = (self.db.channel_timeline("stage", ev["channel_id"], n, before=ev) if ev["platform"] == "stage"
+                  else self.db.event_history(ev, n))
         return {**out, "source": "db", "count": len(events), "events": [_history_item(e) for e in events]}
 
     async def _history_files(self, ev: dict, items: list[dict]) -> None:

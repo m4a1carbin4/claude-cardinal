@@ -64,7 +64,7 @@ A: [cardinal:msg msg_cd34…] B → you · result for msg_ab12… ...
 
 ## Channel event history (`event_history`)
 
-An external channel (Discord, Slack, local) event arrives as a single `[cardinal:event <ID>]`. When the agent needs context it can load **several earlier events in one call**.
+An external channel (Discord, Slack, Stage, local) event arrives as a single `[cardinal:event <ID>]`. When the agent needs context it can load **several earlier events in one call**.
 
 - **Route option `history`** (0–100, default 0 = cannot load): the most events the agent may load **at once** for events received through this route. Set per route (web UI route form "이전 대화 불러오기 (최대 개수)", `route_add(history=…)`, `POST …/routes {"history": N}`)
 - Event messages delivered by a route with the option on get an `이전 대화: …` line (tool name and the cap). History is **not attached automatically**; it is loaded on demand so the input doesn't bloat
@@ -97,7 +97,7 @@ An external channel (Discord, Slack, local) event arrives as a single `[cardinal
 | --- | :-: | :-: | --- |
 | `reply(event_id, text, files[])` | ✓ | ✓ | reply to a channel event. files may be relative to the working dir; max 10, 10MB each |
 | `router_send_targets()` | ✓ | ✓ | channels I may **post to directly** (routes with `allow_send` on and an explicit channel) |
-| `router_send(channel, text, files[]?, platform?, thread_ts?)` | ✓ | ✓ | send a **new message** to an external channel (Discord, Slack, local), not a reply to an event → [Posting to a channel directly](#posting-to-a-channel-directly-router_send) |
+| `router_send(channel, text, files[]?, platform?, thread_ts?)` | ✓ | ✓ | send a **new message** to an external channel (Discord, Slack, Stage, local), not a reply to an event → [Posting to a channel directly](#posting-to-a-channel-directly-router_send) |
 | `event_history(event_id, n?)` | ✓ | ✓ | load the channel's **earlier conversation, n events at once** (oldest first, with the replies sent to each). The cap is the `history` option of the route that delivered the event → [Channel event history](#channel-event-history-event_history) |
 | `session_list()` | ✓ | ✓ | session list (name, role, backend, state, working dir, creator) |
 | `channel_post(to, text, reply_to?, kind?)` | ✓ | ✓ | post to the **default session-to-session channel**. Non-blocking (returns right away). `to` is one or more session names; masters/admin can broadcast with `"*"` → [session channel](#session-channel-default-shared-channel) |

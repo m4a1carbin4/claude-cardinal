@@ -154,32 +154,22 @@ test('Korean filter bank yields 45 mel frames then advances 320 ms without NaNs'
   }
 });
 
-test('force stop silences later messages but keeps the whole reply for replay', () => {
+test('each message is one replayable answer with its own emotions', () => {
   const replies = new ReplyHistory();
-  replies.begin();
-  assert.equal(replies.append('[emo:2] **첫 문장.**\n\n두 번째.').length, 2);
-  replies.stop();
-  assert.deepEqual(replies.append('나중에.\n\n[emo:4] 끝.'), []);
-  replies.finish();
+  assert.equal(replies.add('[emo:2] **첫 문장.**\n\n두 번째.\n\n[emo:4] 끝.').length, 3);
   assert.deepEqual(replies.last, [
-    { text: '첫 문장.', emotion: 2 }, { text: '두 번째.', emotion: 2 },
-    { text: '나중에.', emotion: 2 }, { text: '끝.', emotion: 4 },
+    { text: '첫 문장.', emotion: 2 }, { text: '두 번째.', emotion: 2 }, { text: '끝.', emotion: 4 },
   ]);
-  replies.begin();
-  assert.deepEqual(replies.append('새 답변'), [{ text: '새 답변', emotion: null }]);
+  assert.deepEqual(replies.add('새 답변'), [{ text: '새 답변', emotion: null }]);
   assert.equal(replies.last.length, 1);
 });
 
-test('empty replies and stopping a previous replay do not suppress the next answer', () => {
+test('messages with nothing to read keep the previous answer', () => {
   const replies = new ReplyHistory();
-  replies.append('기록에 남은 답');
-  replies.begin();
-  replies.append('| 표 |');
-  assert.deepEqual(replies.append('[emo:7]'), []);
+  replies.add('기록에 남은 답');
+  assert.deepEqual(replies.add('| 표 |'), []);
+  assert.deepEqual(replies.add('[emo:7]'), []);
   assert.equal(replies.last[0].text, '기록에 남은 답');
-  replies.stop();
-  assert.deepEqual(replies.append('새 답변'), [{ text: '새 답변', emotion: 7 }]);
-  replies.finish();
   assert.equal(stripWake('아로나, 날씨 어때?', '아로나'), '날씨 어때?');
   assert.equal(stripWake('날씨 어때?', '아로나'), null);
 });

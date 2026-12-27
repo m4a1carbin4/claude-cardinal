@@ -11,12 +11,10 @@
   - `<CARDINAL_ADMIN>-agy` (기본 `cardinal-agy`, Antigravity CLI)
   - `<CARDINAL_ADMIN>-codex` (기본 `cardinal-codex`, OpenAI Codex CLI. `codex` 가 PATH 에 없으면 이것만 건너뜀. [codex 세션](session-system.md#codex-세션-codex))
 - 이미 존재하면 `cardinal revive`로 기존 대화를 이어서 되살리고, 없으면 `--admin --admin-base <base> --trust`로 생성함
-- **공유 작업 공간·기록**: 세 세션 모두 작업 폴더는 카디널 저장소, 공유 드라이브 폴더는 `/sessions/<base>` (기본 `/sessions/cardinal`, `NOTES.md`와 자동 기록 `stage-history.md`·`stage-history.jsonl` 공유). `--add-dir`로 드라이브와 `~/.cardinal` 접근 허용
+- **공유 작업 공간·기록**: 세 세션 모두 작업 폴더는 카디널 저장소, 공유 드라이브 폴더는 `/sessions/<base>` (기본 `/sessions/cardinal`, `NOTES.md` 공유. `stage-history.*` 는 예전 스테이지 기록 보관용). `--add-dir`로 드라이브와 `~/.cardinal` 접근 허용
 - **권한·보호**: 모두 `/mcp/admin` 권한을 가지며, 예약 이름(`<base>`, `<base>-claude`, `<base>-agy`, `<base>-codex`)은 다른 세션에 쓸 수 없고 `purge`·다른 세션의 `session_kill`이 차단됨
-- **교차 선택 및 승계**:
-  - 최초 기본값은 `claude`, 요청 시 에이전트 명시 선택 또는 이전 마지막 사용 세션(`~/.cardinal/admin_state.json`) 유지
-  - `claude` 턴에서 사용량/한도 소진(응답 또는 tmux 화면 배너)이 감지되면 `agy`로 자동 전환하고 직전 공유 대화·진행 맥락과 `/sessions/<base>/NOTES.md`·`stage-history.md` 경로를 `[인수인계]` 헤더로 전달해 작업을 이어감
-  - `codex` 는 스테이지 버튼·`agent: codex` 로 **직접 고르거나 수동 인수인계**(`POST /api/stage/admin/handover`)로 넘겨받는 대상. 한도 소진 자동 승계는 `claude → agy` 만
+- **스테이지 연결**: 뜰 때 자기 [스테이지](stage.md) 채널(`claude` / `agy` / `codex`)에 기본 라우트가 붙음. 말을 주고받는 건 다른 채널과 같고(`[cardinal:event …]` → `reply`), 대화 기록도 채널마다 따로
+- **승계는 사람이**: claude 한도 소진 시 agy 로 넘기던 자동 승계와 `[인수인계]` 요약은 없음. 스테이지에서 `agy · 프라나` 버튼으로 채널을 바꿔 말하고, 세션끼리는 `NOTES.md` 와 `channel_post` 로 넘김
 
 ## 단일 SDK 관리자 (`CARDINAL_ADMIN_BACKEND=sdk`)
 
@@ -68,12 +66,12 @@
 
 | 파일 | |
 | --- | --- |
-| `server/cardinal_server/admin.py` | 다중화 tmux 관리자(`AdminManager`): `claude`+`agy`+`codex` 생성·복구, 선택 유지, 공유 기록(`stage-history.md`), 한도 소진 감지·자동 승계 |
+| `server/cardinal_server/admin.py` | 다중화 tmux 관리자(`AdminManager`): `claude`+`agy`+`codex` 생성·복구, 스테이지 기본 라우트, 마지막에 고른 채널 |
 | `server/cardinal_server/sdk.py` | `ADMIN_PROMPT`, `SdkManager.ensure_admin` (`CARDINAL_ADMIN_BACKEND=sdk` 전용) |
 | `server/cardinal_server/mcp_server.py` | `/mcp/admin`, 관리 도구, tmux/SDK 관리자 판별 및 `session_kill` 막기 |
 | `server/cardinal_server/sessions.py` | 관리자 예약 이름·`purge` 보호, `restart` (sdk/tmux 공통) |
 | `server/cardinal_server/config.py` | `CARDINAL_ADMIN`, `CARDINAL_ADMIN_BACKEND` |
-| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage/admin/*`, `/api/health`의 `admin`, 세션 행 `admin` |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage/admin/revive`, `/api/health`의 `admin`, 세션 행 `admin` |
 | `src/session.ts`, `src/cli.ts`, `src/store.ts` | tmux 관리자 세션 생성(`--admin`, `--admin-base`), `/mcp/admin` 연결, 관리자·스테이지 프롬프트 |
 
 ## 확인한 것

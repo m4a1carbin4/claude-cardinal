@@ -220,6 +220,7 @@ claude 훅 (dist/hook.js <훅 폴더>)           ~/.cardinal/hooks/<instanceId>/
 | 디스코드 메시지 | `discord_adapter.py:41` `on_message` | `InboundMessage(platform="discord", …)` |
 | `POST /api/channel/inbound` | `app.py:565` | `InboundMessage(platform="local", …)` |
 | `/ws/channel`에 `{"type":"message",…}` | `app.py:707` | `InboundMessage(platform="local", …)`, 첨부는 base64 |
+| `/ws/stage`에 `{"type":"send",…}` | `app.py` `ws_stage` | `InboundMessage(platform="stage", …)`. [스테이지](stage.md#채널) |
 
 디스코드 어댑터가 채우는 값:
 
@@ -256,7 +257,7 @@ InboundMessage
 
 순서대로 검사, 하나라도 안 맞으면 탈락:
 
-1. `platform`: `*`이거나 메시지 플랫폼이랑 같아야 함.
+1. `platform`: `*`이거나 메시지 플랫폼이랑 같아야 함. 스테이지 메시지는 `stage` 라고 적은 라우트만 받음 (`*` 는 안 됨).
 2. `channel`: 비어 있으면 통과. 있으면 앞의 `#` 떼고 `channel_name` 또는 `channel_id`랑 같아야 함.
 3. `match`별:
 

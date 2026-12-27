@@ -1,10 +1,10 @@
 // 스테이지 오른쪽 대화 패널의 대화 목록 (ChatGPT 식). DOM 을 직접 만들고 innerHTML 은 안 씀.
-// 내 말 = 오른쪽 말풍선, 관리자 답 = 왼쪽 글 (코드 블록·`코드`·**굵게** 정도만 서식), 알림 = 가운데 작은 줄.
+// 내 말 = 오른쪽 말풍선, 세션 답 = 왼쪽 글 (코드 블록·`코드`·**굵게** 정도만 서식), 알림 = 가운데 작은 줄.
 
 const MAX_ROWS = 200; // 오래된 것부터 지워 DOM 을 가볍게
 const STICK_PX = 80; // 이만큼 이내로 바닥에 붙어 있으면 새 글에 따라 내려감
 
-export type Who = 'me' | 'admin' | 'sys' | 'failover';
+export type Who = 'me' | 'admin' | 'sys';
 
 /** 인라인 서식: `code`, **bold**. 나머지는 글자 그대로 */
 function inline(parent: HTMLElement, text: string) {
@@ -20,7 +20,7 @@ function inline(parent: HTMLElement, text: string) {
   if (last < text.length) parent.append(text.slice(last));
 }
 
-/** 관리자 글: ``` 블록은 <pre>, 나머지는 빈 줄 기준 문단 */
+/** 세션 글: ``` 블록은 <pre>, 나머지는 빈 줄 기준 문단 */
 export function renderBody(text: string): HTMLElement {
   const body = document.createElement('div');
   body.className = 'body';
@@ -45,21 +45,45 @@ export function renderBody(text: string): HTMLElement {
   return body;
 }
 
+export interface ChatFile {
+  filename: string;
+  size?: number | null;
+  url: string;
+}
+
+export interface Row {
+  /** 내 말 아래 작은 글씨 (전달 중 / 실패 이유). 빈 글이면 지움 */
+  state(text: string, failed?: boolean): void;
+}
+
 export interface Chat {
-  add(who: Who, text: string, agent?: string): void;
-  /** 관리자가 일하는 중 점 셋 */
-  typing(on: boolean): void;
+  add(who: Who, text: string, agent?: string, files?: ChatFile[]): Row;
+  clear(): void;
   /** 내가 보낸 직후: 무조건 바닥으로 */
   toBottom(): void;
 }
 
+function renderFiles(files: ChatFile[]): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'files';
+  for (const f of files) {
+    const a = document.createElement('a');
+    a.href = f.url;
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    if (/\.(png|jpe?g|gif|webp|avif)$/i.test(f.filename)) {
+      const img = document.createElement('img');
+      img.src = f.url;
+      img.alt = f.filename;
+      a.append(img);
+    } else a.textContent = `📎 ${f.filename}`;
+    box.append(a);
+  }
+  return box;
+}
+
 export function createChat(list: HTMLElement): Chat {
-  const dots = document.createElement('div');
-  dots.className = 'typing';
-  dots.hidden = true;
-  dots.innerHTML = '<i></i><i></i><i></i>';
-  list.append(dots);
-  let lastAgent: string | null = null; // 바로 앞이 같은 관리자의 글이면 이름 줄을 생략
+  let lastAgent: string | null = null; // 바로 앞이 같은 캐릭터의 글이면 이름 줄을 생략
 
   const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < STICK_PX;
   const toBottom = () => {
@@ -67,16 +91,17 @@ export function createChat(list: HTMLElement): Chat {
   };
 
   return {
-    add(who, text, agent) {
+    add(who, text, agent, files) {
       const stick = nearBottom() || who === 'me';
       const row = document.createElement('div');
       if (who === 'admin') {
-        const name = agent ?? '관리자';
+        const name = agent ?? '세션';
         row.className = `msg admin${lastAgent === name ? ' cont' : ''}`;
         const head = document.createElement('div');
         head.className = 'who';
         head.textContent = name;
         row.append(head, renderBody(text));
+        if (files?.length) row.append(renderFiles(files));
         lastAgent = name;
       } else if (who === 'me') {
         row.className = 'msg me';
@@ -87,16 +112,31 @@ export function createChat(list: HTMLElement): Chat {
         row.textContent = text;
         lastAgent = null;
       }
-      list.insertBefore(row, dots);
-      // 점 셋(마지막 자식) 빼고 센다
-      while (list.children.length - 1 > MAX_ROWS) list.firstElementChild?.remove();
+      list.append(row);
+      while (list.children.length > MAX_ROWS) list.firstElementChild?.remove();
       if (stick) toBottom();
+      let small: HTMLElement | null = null;
+      return {
+        state(t, failed = false) {
+          const atEnd = nearBottom();
+          if (!t) {
+            small?.remove();
+            small = null;
+            return;
+          }
+          if (!small) {
+            small = document.createElement('small');
+            row.append(small);
+          }
+          small.className = failed ? 'state failed' : 'state';
+          small.textContent = t;
+          if (atEnd) toBottom();
+        },
+      };
     },
-    typing(on) {
-      if (dots.hidden === !on) return;
-      const stick = nearBottom();
-      dots.hidden = !on;
-      if (on && stick) toBottom();
+    clear() {
+      list.replaceChildren();
+      lastAgent = null;
     },
     toBottom,
   };

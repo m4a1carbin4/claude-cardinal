@@ -84,7 +84,7 @@ function loadVoice(): VoiceSettings {
 }
 
 // ---- 호출어 없이 받는 때 ----
-// 이름만 부른 직후, 스테이지에서 보낸 말을 관리자가 처리하는 동안(setReplying), 답이 끝나고 followS 초
+// 이름만 부른 직후, 스테이지에서 보낸 말의 답을 기다리는 동안(setReplying), 답이 끝나고 followS 초
 const wakeState = { until: 0, replying: false, followMs: DEFAULTS.followS * 1000, subs: new Set<() => void>() };
 const notifyWake = () => wakeState.subs.forEach((f) => f());
 const isAwake = () => wakeState.replying || Date.now() < wakeState.until;
@@ -93,7 +93,7 @@ function wakeFor(ms: number) {
   notifyWake();
 }
 
-// main.ts 가 부름: 스테이지에서 보낸 턴이 도는 동안 true, 끝나면 false
+// main.ts 가 부름: 보낸 말의 답을 기다리는 동안 true, 답이 오거나 그만 기다리면 false
 export function setReplying(on: boolean) {
   const was = wakeState.replying;
   wakeState.replying = on;
@@ -102,7 +102,7 @@ export function setReplying(on: boolean) {
   else notifyWake();
 }
 
-// 관리자 턴과 실제 오디오 재생은 각각 끝나는 시점이 다르다. 재생이 끝난 뒤
+// 답이 온 때와 실제 오디오 재생은 각각 끝나는 시점이 다르다. 재생이 끝난 뒤
 // 짧은 잔향까지 기다린 다음 마이크와 호출어 후속 대화 시간을 함께 재개한다.
 const playback = { paused: false, follow: false, timer: 0, subs: new Set<(paused: boolean) => void>() };
 export function setPlayback(playing: boolean) {

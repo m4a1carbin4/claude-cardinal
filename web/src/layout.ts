@@ -2,7 +2,7 @@
 // 트리: 잎(leaf) = 세션 하나를 보여주는 칸, 가름(split) = 가로(row)/세로(col)로 나란히 놓인 자식들 + 크기 비율
 import { useCallback, useState } from 'react';
 
-// 칸에 세션 대신 스테이지 페이지(캐릭터 + 관리자 대화)를 띄우는 표시. 세션 이름과 겹치지 않음 (@ 는 세션 이름에 못 씀)
+// 칸에 세션 대신 스테이지 페이지(캐릭터와 대화)를 띄우는 표시. 세션 이름과 겹치지 않음 (@ 는 세션 이름에 못 씀)
 export const STAGE = '@stage';
 export const SESSION_DRAG = 'application/x-cardinal-session';
 

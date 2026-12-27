@@ -1,4 +1,4 @@
-// 관리자 답(마크다운) → 말풍선 대사 덩어리. [emo:NN] 은 그 문단부터 표정 번호
+// 세션 답(마크다운) → 말풍선 대사 덩어리. [emo:NN] 은 그 문단부터 표정 번호
 export interface Line {
   text: string;
   emotion: number | null;
@@ -39,7 +39,7 @@ function pack(text: string, max: number): string[] {
   return out;
 }
 
-function parseLines(md: string, emotion: number | null, max = 160) {
+export function toLines(md: string, emotion: number | null = null, max = 160): Line[] {
   const lines: Line[] = [];
   const body = md.replace(/```[\s\S]*?(```|$)/g, '\n\n(코드는 대화 탭에서 봐 주세요)\n\n');
   for (const para of body.split(/\n\s*\n/)) {
@@ -56,46 +56,16 @@ function parseLines(md: string, emotion: number | null, max = 160) {
     if (!text) continue;
     for (const t of pack(text, max)) lines.push({ text: t, emotion });
   }
-  return { lines, emotion };
+  return lines;
 }
 
-export function toLines(md: string, emotion: number | null = null, max = 160): Line[] {
-  return parseLines(md, emotion, max).lines;
-}
-
-// 한 답변이 여러 message 로 올 수 있다. 재생을 중단해도 나머지 대사는 다시 듣기에 포함한다.
+// 다시 듣기용 마지막 답. 메시지 하나가 답 하나이고, 읽을 게 없는 메시지(표정 태그·표만)는 앞 답을 덮지 않음
 export class ReplyHistory {
   last: Line[] = [];
-  private current?: Line[];
-  private emotion: number | null = null;
-  private muted = false;
 
-  begin() {
-    this.current = [];
-    this.emotion = null;
-    this.muted = false;
-  }
-
-  append(text: string) {
-    const reply = this.current ?? [];
-    const { lines, emotion } = parseLines(text, this.emotion);
-    // 표정 태그 하나만 먼저 도착할 수 있다. 새 대사를 받기 전에는 마지막 답변을 덮지 않는다.
-    if (this.current) this.emotion = emotion;
-    if (lines.length) {
-      reply.push(...lines);
-      this.last = reply;
-    }
-    return this.muted ? [] : lines;
-  }
-
-  stop() {
-    // 직전 답변을 듣는 동안 다음 요청이 시작됐으면 그 요청의 첫 대사까지 막지 않는다.
-    if (this.current?.length) this.muted = true;
-  }
-
-  finish() {
-    this.current = undefined;
-    this.emotion = null;
-    this.muted = false;
+  add(text: string): Line[] {
+    const lines = toLines(text);
+    if (lines.length) this.last = lines;
+    return lines;
   }
 }

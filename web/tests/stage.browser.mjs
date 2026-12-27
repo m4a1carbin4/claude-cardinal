@@ -153,8 +153,11 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
   await page.evaluate(() => {
     window.played = [];
     stage.agent.on('start', ({ event }) => window.played.push([event.text, event.emotion, !!event.audio]));
-    emit({ type: 'hello', mode: 'tmux', active: 'codex', status: { alive: true, state: 'idle' },
-      history: [{ kind: 'turn', agent: 'codex', reply: '[emo:4] **지난 답변**' }] });
+    let n = 0;
+    window.reply = (text, channel = 'codex') => emit({ type: 'message', channel,
+      message: { id: 'stg_' + n++, from: 'session', text, event_id: null, files: [] } });
+    emit({ type: 'hello', admins: {}, channels: [{ channel: 'codex', sessions: ['test'], connected: true }],
+      history: { codex: [{ id: 'old', from: 'session', text: '[emo:4] **지난 답변**', event_id: null, files: [] }] } });
   });
   await replay.click();
   await page.waitForFunction(() => played.length === 1 && !stage.agent.busy);
@@ -166,8 +169,7 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
   await page.evaluate(() => feed());
   assert.equal(await page.locator('.mic-btn.recording').count(), 0);
   await page.evaluate(() => {
-    emit({ type: 'turn_start', origin: 'stage' });
-    emit({ type: 'message', text: '[emo:2]첫 줄\n\n둘째 줄' });
+    reply('[emo:2]첫 줄\n\n둘째 줄');
   });
   await stop.waitFor();
   await page.waitForFunction(() => !track.enabled && stage.agent.busy && tts.state.queue === 0);
@@ -175,18 +177,14 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
   if (real) await page.evaluate(() => feed(0));
   assert.deepEqual(await page.evaluate(() => [sent.length, played.length, stage.agent.busy, track.enabled]), [0, 2, true, false]);
   await stop.click();
-  await page.evaluate(() => {
-    emit({ type: 'message', text: '나중에 온 줄' });
-    emit({ type: 'turn' });
-  });
   await page.waitForFunction(() => track.enabled && !stage.agent.busy);
   assert.deepEqual(await page.evaluate(() => [sent.length, played.length]), [0, 2]);
   const log = await page.locator('#log').textContent();
   await replay.click();
   await page.waitForFunction(() => !track.enabled);
   await page.waitForFunction(() => track.enabled && !stage.agent.busy);
-  assert.deepEqual(await page.evaluate(() => played.slice(2)), [['첫 줄', 2, true], ['둘째 줄', 2, true], ['나중에 온 줄', 2, true]]);
-  assert.deepEqual(generated, ['지난 답변', '첫 줄', '둘째 줄', '나중에 온 줄']);
+  assert.deepEqual(await page.evaluate(() => played.slice(2)), [['첫 줄', 2, true], ['둘째 줄', 2, true]]);
+  assert.deepEqual(generated, ['지난 답변', '첫 줄', '둘째 줄']);
   assert.equal(await page.locator('#log').textContent(), log);
   assert.deepEqual(await page.evaluate(() => sent), []);
   if (real) {
@@ -201,30 +199,26 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
   }
   await mic.click();
   assert.equal(await page.evaluate(() => track.readyState), 'ended');
-  await page.evaluate(() => {
-    emit({ type: 'state', mode: 'sdk', status: { alive: true, state: 'busy' } });
-    emit({ type: 'turn_start', origin: 'stage' });
-    emit({ type: 'message', message: { type: 'AssistantMessage', content: [{ type: 'TextBlock', text: '다음 응답' }] } });
-    emit({ type: 'turn' });
-  });
+  await page.evaluate(() => reply('다음 응답'));
   await page.waitForFunction(() => played.at(-1)?.[0] === '다음 응답' && !stage.agent.busy);
   await replay.click();
   await stop.click();
   await replay.waitFor();
-  assert.deepEqual(await page.evaluate(() => sent.filter((m) => m.type === 'interrupt')), []);
-  await page.locator('.panel-toggle').click();
-  await page.locator('#stop').click();
-  assert.equal(await page.evaluate(() => sent.at(-1).type), 'interrupt');
+  // 다른 채널에 온 말은 소리 없이 표시만
+  const before = await page.evaluate(() => played.length);
+  await page.evaluate(() => reply('다른 채널', 'agy'));
+  await page.locator('.st-agent.unread[data-agent="agy"]').waitFor({ state: 'attached' });
+  assert.equal(await page.evaluate(() => played.length), before);
   if (real) {
     // 새 페이지에서 모든 모델을 네트워크 없이 다시 준비할 수 있어야 한다.
-    const before = external.length;
+    const fetched = external.length;
     if (process.env.STAGE_DEBUG) console.log(await page.evaluate(async () => ({
       cache: (await (await caches.open('cardinal-speech-v1')).keys()).map((r) => new URL(r.url).pathname),
       storage: await navigator.storage.estimate(),
     })));
     await page.reload();
     await preload();
-    assert.deepEqual(external.slice(before), []);
+    assert.deepEqual(external.slice(fetched), []);
   }
   assert.deepEqual(errors, []);
   assert.ok(real ? external.every(({ method }) => method === 'GET') : !external.length);

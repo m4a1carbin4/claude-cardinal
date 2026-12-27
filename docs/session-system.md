@@ -416,18 +416,18 @@ task_started → item_completed(UserMessage) → item_completed(AgentMessage: co
 
 ### 관리자·스테이지
 
-`CARDINAL_ADMIN_BACKEND=tmux`(기본)에서 관리자가 **claude + agy + codex 3중화**: `<base>-codex` 세션이 같이 뜸 (`codex` CLI 가 PATH 에 없으면 그것만 건너뜀). 스테이지엔 `codex · 코덱스` 버튼이 있음. 한도 소진 자동 승계(claude → agy)는 그대로이고 codex 는 수동 선택·인수인계 대상. 자세히는 [admin-session.md](admin-session.md), [stage.md](stage.md).
+`CARDINAL_ADMIN_BACKEND=tmux`(기본)에서 관리자가 **claude + agy + codex 3중화**: `<base>-codex` 세션이 같이 뜸 (`codex` CLI 가 PATH 에 없으면 그것만 건너뜀). 스테이지엔 `codex · 코덱스` 버튼이 있음. 스테이지와는 채널 라우트로 이어지고, 한도 소진 자동 승계는 없음 (사람이 채널을 바꿈). 자세히는 [admin-session.md](admin-session.md), [stage.md](stage.md).
 
 ### 확인한 것 / 안 되는 것
 
 확인 (codex-cli 0.160 → 0.177.4, 임시 `CARDINAL_HOME`, 포트 7889/7890):
 - CLI `new --agent codex --trust --prompt --wait` → `idle`, 카디널 MCP 도구(`ping_card` 가짜 서버) 호출 성공 (헤더 `X-Cardinal-Instance`/`X-Cardinal-Key` 가 환경변수에서 실림), `send --wait`(여러 줄 포함) → 응답·도구 목록이 `report`/`last` 로, 안내(`developer_instructions`)가 적용됨.
 - 승인 대기 → `waiting` + detail, `keys Escape` → `idle`/`Interrupted`, 작업 중 `keys Escape` → 중단. `kill` 후 `revive` → `resume` 으로 같은 대화, `idle`(Ready).
-- 서버: 관리자 3중화 기동, 스테이지 웹소켓으로 `agent: codex` 에게 말 걸어 답 받음 (`stage-history.md` 에 기록). 롤아웃 파서(Python/TS) 실제 파일로 확인.
+- 서버: 관리자 3중화 기동, 스테이지 웹소켓으로 `agent: codex` 에게 말 걸어 답 받음. 롤아웃 파서(Python/TS) 실제 파일로 확인.
 
 안 되는 것 / 미확인:
 - 스테이지 캐릭터 전용 Spine 리소스가 없음 → 코덱스는 아로나 모델에 이름·대사만 다름.
-- 자동 승계(한도 소진)는 claude → agy 만. codex 한도 소진 문구 감지는 없음.
+- 한도 소진 자동 승계는 없음 ([스테이지](stage.md#없어진-것-자동-승계와-공유-기록)).
 - `PermissionRequest` 로 MCP 도구가 승인을 물을 땐(`approve` 가 아닌 도구) 화면 판정은 명령 줄(`$ …`)이 없어 detail 이 짧을 수 있음.
 - 실제 Codex 로 쓰는 모델·계정 한도는 사용자 설정을 따름 (카디널은 `--model` 등을 `-- …` 로 넘기기만).
 - 테스트한 대화들은 `~/.codex/sessions` 와 `codex resume` 목록에 남음 (`codex delete <ID>` 로 정리).

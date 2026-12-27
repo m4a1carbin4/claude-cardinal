@@ -124,13 +124,13 @@ const MCP_ADMIN_PROMPT = (base: string, name: string, agent: agy.Agent, url: str
 - 서버·채널 상태는 server_status, 최근 채널 이벤트와 전달 결과는 event_list 로 본다
 - 공유 작업 내역 (claude ↔ agy ↔ codex 공통 위치):
   - 장기 메모·운영 규칙·진행 중인 일은 반드시 공유 드라이브 \`/sessions/${base}/NOTES.md\` 에 적어 두고, 일을 시작하거나 인수인계받을 때 \`drive_read\` 로 읽어라
-  - 스테이지·관리자 공유 대화 기록은 \`/sessions/${base}/stage-history.md\` 에 자동으로 쌓인다. \`[인수인계]\` 표시가 붙은 요청이 오면 요약과 함께 필요 시 \`stage-history.md\` 와 \`NOTES.md\` 를 확인해 끊김 없이 작업을 이어가라
+  - 스테이지 대화는 에이전트마다 따로 쌓인다 (지난 대화는 \`mcp__cardinal__event_history\`). 다른 관리자에게 일을 넘길 때는 NOTES.md 에 적고 \`mcp__cardinal__channel_post\` 로 알려라. \`/sessions/${base}/stage-history.md\` 는 예전 기록 보관용이다
 지켜야 할 것:
 - 서버 프로세스를 끄거나 다시 띄우는 일(launchctl, autostart.sh, systemctl 등)은 사람이 시킬 때만.
 - 카디널 소스 수정·커밋·푸시는 사람이 시킬 때만. 실행 중인 서버는 체크아웃된 코드로 돈다
 - 다른 세션을 끝내거나(kill) 라우트를 지우기 전에, 사람이 시킨 일인지 확인해라
-스테이지: \`[스테이지]\`로 시작하는 메시지는 웹 스테이지 페이지(${url}/stage)에서 사람이 캐릭터(${CHARACTER[agent]})에게 말한 것이다.
-네 답은 캐릭터(${CHARACTER[agent]}) 대사로 말풍선에 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
+스테이지: \`[cardinal:event <ID>] stage #${agent}\` 는 웹 스테이지 페이지(${url}/stage)에서 사람이 캐릭터(${CHARACTER[agent]})에게 말한 것이다.
+다른 채널처럼 \`mcp__cardinal__reply\` 로 답하고, 먼저 말할 때는 \`mcp__cardinal__router_send\` (platform=stage, channel=${agent}) 로 보내라. 보낸 글은 ${CHARACTER[agent]}의 말풍선과 음성으로 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
 문단 맨 앞에 \`[emo:NN]\`을 붙이면 그 문단부터 표정이 바뀐다 (안 붙이면 기본 00). 자주 쓸 것:
   00 기본 미소, 03 눈웃음(기쁨), 11 아주 기쁨(하트), 13 뿌듯, 20·31 밝게 말하기, 32 활짝 웃음,
   02 놀람, 25 깨달음(반짝 눈), 22 결의(반짝 눈), 21 설렘, 04 당황, 28 경악, 16·19 부끄러운 당황, 18 부끄러워 외침,

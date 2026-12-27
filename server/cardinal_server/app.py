@@ -3,7 +3,7 @@
 - 세션 제어: cardinal CLI 호출 (로직은 CLI 한 곳)
 - 세션 기록: ~/.cardinal 파일 → SQLite 수집
 - 웹 터미널: /ws/term/<이름>
-- 메시지 채널: 디스코드(DISCORD_TOKEN 있으면) + 슬랙(SLACK_BOT_TOKEN + SLACK_APP_TOKEN 있으면) + local, 라우트 따라 세션에 전달, cardinal reply 로 답장
+- 메시지 채널: 스테이지(/stage) + 디스코드(DISCORD_TOKEN 있으면) + 슬랙(SLACK_BOT_TOKEN + SLACK_APP_TOKEN 있으면) + local, 라우트 따라 세션에 전달, cardinal reply 로 답장
 - SDK 모드(--sdk): tmux 없이 서버 안에서 Claude Agent SDK 세션을 돌림 (backend=sdk). 채널·라우트는 같이 씀
 - 웹드라이브: 사람과 세션이 같이 쓰는 파일 공간 (/api/drive, 세션마다 /sessions/<이름>, drive.py)
 """
@@ -13,6 +13,7 @@ import base64
 import contextlib
 import json
 import logging
+import mimetypes
 import os
 import re
 from contextlib import asynccontextmanager
@@ -28,6 +29,7 @@ from . import terminal
 from .admin import AdminManager
 from .channel.base import InboundAttachment, InboundMessage, OutboundFile
 from .channel.local_adapter import LocalAdapter
+from .channel.stage_adapter import STAGE_CHANNELS, StageAdapter, check_route as check_stage_route
 from .cli import Cli, CliError
 from .config import REPO_ROOT, Settings, load
 from .db import DB
@@ -39,6 +41,7 @@ from .bus import Bus
 from .mcp_server import CardinalMcp
 from .sdk import SdkError, SdkManager, redact_options, unredact
 from .sessions import SessionError, Sessions
+from .stage import ensure_route, import_legacy
 from .stage_tts import StageTts, TtsError
 
 log = logging.getLogger("cardinal")
@@ -114,22 +117,12 @@ class ActiveVoiceIn(BaseModel):
     id: str | None = None
 
 
-class AdminSelectIn(BaseModel):
-    agent: Literal["claude", "agy", "codex"]
-    clear_exhausted: bool = False
-
-
-class AdminHandoverIn(BaseModel):
-    to: Literal["claude", "agy", "codex"]
-    reason: str | None = None
-
-
 class AdminReviveIn(BaseModel):
     agent: Literal["claude", "agy", "codex"]
 
 
 class RouteIn(BaseModel):
-    platform: Literal["discord", "slack", "local", "*"] = "*"
+    platform: Literal["discord", "slack", "stage", "local", "*"] = "*"  # * 에 stage 는 안 들어감
     channel: str | None = None  # 채널 이름 또는 ID. 없으면 아무 채널
     trigger: str | None = None  # 없으면 모든 메시지
     match: Literal["prefix", "contains", "regex", "mention"] = "prefix"
@@ -143,6 +136,8 @@ class RouteIn(BaseModel):
     def _send_needs_channel(self):
         if self.allow_send and (not (self.channel or "").strip("# ") or self.platform == "*"):
             raise ValueError("allow_send 는 platform 과 channel 이 정해진 라우트에서만 켤 수 있음")
+        if why := check_stage_route(self.platform, self.channel):
+            raise ValueError(why)
         return self
 
 
@@ -277,7 +272,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load()
     db = DB(settings.db_path)
     cli = Cli(settings)
-    events_hub, channel_hub = Hub(), Hub()
+    events_hub, channel_hub, stage_hub = Hub(), Hub(), Hub()
+    stage = StageAdapter(db, settings.stage_files, stage_hub.publish)
     # 만들고 참조를 안 들고 있으면 태스크가 끝나기 전에 GC 로 사라질 수 있음
     bg_tasks: set[asyncio.Task] = set()
 
@@ -290,7 +286,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def drive_changed(path: str) -> None:
         # MCP 도구는 파일 작업을 스레드에서 해서 거기서 불릴 수도 있음 → 서버 루프로 넘김
-        publish = lambda: bg(events_hub.publish({"type": "drive", "path": path}))  # noqa: E731
+        def publish() -> None:
+            bg(events_hub.publish({"type": "drive", "path": path}))
+            bg(stage_hub.publish({"type": "drive", "path": path}))
+
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -308,18 +307,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             with contextlib.suppress(OSError, DriveError):
                 drive.ensure_session(row["name"])
 
-    admin_mgr_ref: list[AdminManager] = []
-
     def sessions_changed() -> None:
         ensure_drive_dirs()
         bg(events_hub.publish({"type": "sessions", "sessions": [pub(x) for x in db.sessions()]}))
-        if admin_mgr_ref:
-            admin_mgr_ref[0].on_sessions_changed()
+        if msg := stage.channels_changed():
+            bg(stage_hub.publish(msg))
 
     ingestor = Ingestor(settings, db, sessions_changed)
     # 이중화 tmux 관리자 (claude + agy + codex, 기본). CARDINAL_ADMIN_BACKEND=sdk 면 비활성
     admin_mgr = AdminManager(settings, db, cli, ingestor, drive)
-    admin_mgr_ref.append(admin_mgr)
     # sdk 세션 기록 정리(지난 서버가 남긴 것)는 SDK 모드가 꺼져 있어도 함. 새로 만들기는 --sdk 일 때만
     sdk_mgr = SdkManager(settings, db, sessions_changed)
     sessions = Sessions(settings, db, cli, ingestor, sdk_mgr, drive, admin_mgr)
@@ -333,6 +329,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 스테이지 음성: 호스트 TTS 프록시·목소리 저장소 (stage_tts.py)
     tts = StageTts(settings)
     router.add_adapter(local)
+    router.add_adapter(stage)
 
     async def reconnect_tmux_mcp(rows: list[dict]) -> None:
         if not rows:
@@ -367,6 +364,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await ingestor.sync()
         if admin_mgr.enabled:
             await admin_mgr.ensure_all()
+            await router.routes_changed()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -377,6 +375,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await ingestor.sync()
         ensure_drive_dirs()
         await sdk_mgr.startup()
+        if settings.admin:
+            # 채널이 되기 전 기록을 채널별로 한 번 옮김 (새로 옮길 게 있을 때만 DB 백업). 실패해도 서버는 뜸
+            try:
+                import_legacy(db, settings.db_path, drive.root / "sessions" / settings.admin / "stage-history.jsonl")
+            except Exception:
+                log.exception("예전 스테이지 기록 옮기기 실패 (원본은 그대로, 다음 시작 때 다시 함)")
+        if sdk_mgr.admin:
+            ensure_route(db, "claude", sdk_mgr.admin.id)
         ingest_task = asyncio.create_task(ingestor.run())
         mcp_ctx = cmcp.run()
         await mcp_ctx.__aenter__()
@@ -389,6 +395,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         revive_task = asyncio.create_task(revive_and_ensure_admins())
         await tts.startup()
         await local.start(router.handle)
+        await stage.start(router.handle)
         discord = None
         app.state.discord = None
         if settings.discord_token:
@@ -429,7 +436,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resume_task.cancel()
             reconnect_task.cancel()
             revive_task.cancel()
-            await admin_mgr.shutdown()
             await sdk_mgr.shutdown()
             await tts.shutdown()
             await mcp_ctx.__aexit__(None, None, None)
@@ -511,7 +517,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         d, s = app.state.discord, app.state.slack
         return {
             "ok": True,
-            "channels": {"local": "ready", "discord": d.status if d else "off", "slack": s.status if s else "off"},
+            "channels": {"local": "ready", "stage": stage.status, "discord": d.status if d else "off", "slack": s.status if s else "off"},
             "sessions": len(db.sessions()),
             "sdk": {"enabled": settings.sdk, "default_backend": "sdk" if settings.sdk else "tmux",
                     "alive": sum(1 for x in sdk_mgr.sessions.values() if x.alive)},
@@ -547,6 +553,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except SessionError as e:
             raise sess_err(e)
         routes = [db.add_route(row["id"], r.model_dump()) for r in body.routes]
+        if routes:
+            await router.routes_changed()
         return {**(pub(row) or {}), "routes": routes}
 
     @app.get("/api/sessions/{name}", dependencies=api)
@@ -706,11 +714,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/sessions/{name}/routes", status_code=201, dependencies=api)
     async def add_route(name: str, body: RouteIn):
-        return db.add_route(session_or_404(name)["id"], body.model_dump())
+        r = db.add_route(session_or_404(name)["id"], body.model_dump())
+        await router.routes_changed()
+        return r
 
     @app.delete("/api/routes/{route_id}", dependencies=api)
     async def delete_route(route_id: int):
         db.delete_route(route_id)
+        await router.routes_changed()
         return {"ok": True}
 
     # ---------- 채널 ----------
@@ -977,172 +988,92 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ---------- 스테이지 (관리자 세션 캐릭터 페이지, docs/stage.md) ----------
 
-    @app.get("/api/stage/admin", dependencies=api)
-    async def stage_admin_status():
-        if admin_mgr.enabled:
-            return {**admin_mgr.status_payload(), "history": admin_mgr.read_history()}
-        a = sdk_mgr.admin if (settings.sdk and settings.admin_backend == "sdk") else None
-        if a:
-            return {"mode": "sdk", "base": a.name, "active": "claude", "last_used": "claude",
-                    "status": {"name": a.name, "agent": "claude", **a.status()}, "agents": None, "history": []}
-        raise HTTPException(404, "관리자 세션이 꺼져 있음")
+    def stage_hello() -> dict[str, Any]:
+        """처음 붙을 때 한 번에: 채널마다 연결된 세션과 최근 대화, 관리자 세션(복구 버튼용)"""
+        admin = admin_status()
+        return {"type": "hello", "channels": stage.channels(), "history": stage.history(),
+                "active": (admin or {}).get("active") or STAGE_CHANNELS[0],
+                "admins": {a: admin_mgr.session_name(a) for a in STAGE_CHANNELS} if admin_mgr.enabled else {}}
 
-    @app.post("/api/stage/admin/select", dependencies=api)
-    async def stage_admin_select(body: AdminSelectIn):
+    async def stage_revive(agent: str) -> None:
         if not admin_mgr.enabled:
-            raise HTTPException(400, "tmux 이중화 관리자 모드에서만 선택 가능")
-        try:
-            return admin_mgr.select(body.agent, clear_exhausted=body.clear_exhausted)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
+            raise RuntimeError("tmux 다중화 관리자 모드에서만 사용 가능")
+        row = await admin_mgr.ensure_agent(agent)
+        if not row or not row.get("alive"):
+            raise RuntimeError(f"{admin_mgr.session_name(agent)} 세션을 띄우지 못함")
+        await router.routes_changed()
 
-    @app.post("/api/stage/admin/handover", dependencies=api)
-    async def stage_admin_handover(body: AdminHandoverIn):
-        if not admin_mgr.enabled:
-            raise HTTPException(400, "tmux 이중화 관리자 모드에서만 승계 가능")
-        try:
-            return await admin_mgr.manual_handover(body.to, body.reason)
-        except (ValueError, RuntimeError) as e:
-            raise HTTPException(400, str(e))
+    @app.get("/api/stage", dependencies=api)
+    async def stage_state():
+        return stage_hello()
 
     @app.post("/api/stage/admin/revive", dependencies=api)
     async def stage_admin_revive(body: AdminReviveIn):
-        if not admin_mgr.enabled:
-            raise HTTPException(400, "tmux 이중화 관리자 모드에서만 사용 가능")
-        row = await admin_mgr.ensure_agent(body.agent)
-        if not row or not row.get("alive"):
-            raise HTTPException(500, f"{admin_mgr.session_name(body.agent)} 세션을 띄우지 못함")
-        admin_mgr.on_sessions_changed()
-        return admin_mgr.status_payload()
+        try:
+            await stage_revive(body.agent)
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return admin_mgr.health_summary()
 
-    @app.post("/api/stage/admin/reset-exhausted", dependencies=api)
-    async def stage_admin_reset_exhausted():
-        if not admin_mgr.enabled:
-            raise HTTPException(400, "tmux 이중화 관리자 모드에서만 사용 가능")
-        return admin_mgr.clear_claude_exhausted()
+    @app.get("/api/stage/files/{mid}/{index}", dependencies=api)
+    async def stage_file(mid: str, index: int, download: bool = False):
+        """세션이 스테이지로 보낸 첨부"""
+        f = stage.file_path(mid, index)
+        if not f:
+            raise HTTPException(404, "not found")
+        name = f.name.split("_", 1)[1]
+        kind = mimetypes.guess_type(name)[0] or ""
+        # html·svg 를 바로 열면 이 페이지 권한으로 스크립트가 돌 수 있음 → 그림·소리·영상·PDF 만 바로 보기
+        inline = not download and kind != "image/svg+xml" and (kind.startswith(("image/", "audio/", "video/")) or kind == "application/pdf")
+        return FileResponse(f, filename=name, content_disposition_type="inline" if inline else "attachment")
 
     @app.websocket("/ws/stage")
     async def ws_stage(ws: WebSocket):
-        """스테이지(/stage) ↔ 관리자 세션 실시간 연결.
-        기본(tmux 이중화): claude + agy + codex tmux 관리자 세션 상태·교차 선택·스트리밍·클로드 소진 시 agy 승계.
-        CARDINAL_ADMIN_BACKEND=sdk: 기존 단일 SDK 관리자에 연결."""
+        """스테이지(/stage) 채널에 붙기.
+        받음: {"type":"hello","channels","history","active","admins"}, {"type":"channels"},
+              {"type":"message","channel","message"}, {"type":"delivery"}, {"type":"drive","path"}, {"type":"result","id","ok"}
+        보냄: {"type":"send","channel","text","client_id","id"}, {"type":"select","channel"}, {"type":"revive","channel"}"""
         if not await ws_auth(ws):
             return
-        if admin_mgr.enabled:
-            await ws.accept()
-            q: asyncio.Queue = asyncio.Queue(maxsize=2000)
-            admin_mgr.subscribers.add(q)
-            tasks: set[asyncio.Task] = set()
+        tasks: set[asyncio.Task] = set()
 
-            async def send_json(m: dict) -> None:
-                await ws.send_text(json.dumps(m, default=str, ensure_ascii=False))
-
-            async def pump() -> None:
-                while True:
-                    await send_json(await q.get())
-
-            async def run(cmd: dict) -> None:
-                rid = cmd.get("id")
-                try:
-                    kind = cmd.get("type")
-                    if kind == "send":
-                        text = str(cmd.get("text") or "")
-                        agent = cmd.get("agent")
-                        if agent == "auto":
-                            agent = None
-                        data = await admin_mgr.send(text, agent=agent)
-                    elif kind == "select":
-                        data = admin_mgr.select(str(cmd.get("agent") or ""), clear_exhausted=bool(cmd.get("clear_exhausted")))
-                    elif kind == "interrupt":
-                        data = await admin_mgr.interrupt(cmd.get("agent"))
-                    elif kind == "handover":
-                        data = await admin_mgr.manual_handover(str(cmd.get("to") or ""), cmd.get("reason"))
-                    elif kind == "revive":
-                        agent = str(cmd.get("agent") or admin_mgr._state["active"])
-                        row = await admin_mgr.ensure_agent(agent)
-                        if not row or not row.get("alive"):
-                            raise RuntimeError(f"{admin_mgr.session_name(agent)} 세션을 띄우지 못함")
-                        admin_mgr.on_sessions_changed()
-                        data = admin_mgr.status_payload()
-                    elif kind == "reset_exhausted":
-                        data = admin_mgr.clear_claude_exhausted()
-                    else:
-                        raise ValueError(f"모르는 type: {kind}")
-                    await q.put({"type": "result", "id": rid, "ok": True, "data": data})
-                except Exception as e:
-                    await q.put({"type": "result", "id": rid, "ok": False, "error": str(e)})
-
-            pumper = asyncio.create_task(pump())
+        async def run(cmd: dict) -> None:
+            out: dict[str, Any] = {"type": "result", "id": cmd.get("id"), "ok": True}
             try:
-                await send_json({"type": "hello", **admin_mgr.status_payload(), "history": admin_mgr.read_history()})
-                while True:
-                    raw = await ws.receive_text()
-                    try:
-                        cmd = json.loads(raw)
-                    except ValueError:
-                        await q.put({"type": "result", "ok": False, "error": "JSON 아님"})
-                        continue
-                    t = asyncio.create_task(run(cmd))
-                    tasks.add(t)
-                    t.add_done_callback(tasks.discard)
-            except WebSocketDisconnect:
-                pass
-            finally:
-                admin_mgr.subscribers.discard(q)
-                pumper.cancel()
-            return
-
-        # 레거시 SDK 단일 관리자 모드 폴백 (CARDINAL_ADMIN_BACKEND=sdk)
-        sess = sdk_mgr.admin if (settings.sdk and settings.admin_backend == "sdk") else None
-        if not sess:
-            await ws.close(code=4404, reason="admin session not enabled")
-            return
-        await ws.accept()
-        q = asyncio.Queue(maxsize=2000)
-        sess.subscribers.add(q)
-        tasks = set()
-
-        async def send_sdk_json(m: dict) -> None:
-            await ws.send_text(json.dumps(m, default=str, ensure_ascii=False))
-
-        async def pump_sdk() -> None:
-            while True:
-                await send_sdk_json(await q.get())
-
-        async def run_sdk(cmd: dict) -> None:
-            rid = cmd.get("id")
-            try:
-                kind = cmd.get("type")
+                kind, channel = cmd.get("type"), str(cmd.get("channel") or "")
+                if channel not in STAGE_CHANNELS:
+                    raise ValueError(f"모르는 스테이지 채널: {channel or '(없음)'}")
                 if kind == "send":
-                    data = await sessions.send(sess.name, str(cmd.get("text") or ""), wait=bool(cmd.get("wait")))
-                elif kind == "interrupt":
-                    await sess.interrupt()
-                    data = {"ok": True}
+                    text = str(cmd.get("text") or "").strip()
+                    if not text:
+                        raise ValueError("보낼 내용이 비어 있음")
+                    admin_mgr.select(channel)
+                    ev = await router.handle(InboundMessage(
+                        platform="stage", content=text, channel_id=channel, channel_name=channel, author="사용자",
+                        message_id=f"web:{str(cmd.get('client_id') or '')[:64]}"))
+                    out["data"] = {"event_id": ev["id"], "matched": ev["matched"]}
+                elif kind == "select":
+                    admin_mgr.select(channel)
+                elif kind == "revive":
+                    await stage_revive(channel)
                 else:
                     raise ValueError(f"모르는 type: {kind}")
-                await q.put({"type": "result", "id": rid, "ok": True, "data": data})
             except Exception as e:
-                await q.put({"type": "result", "id": rid, "ok": False, "error": str(e)})
+                out.update(ok=False, error=str(e))
+            with contextlib.suppress(Exception):  # 그새 끊겼으면 버림
+                await ws.send_text(json.dumps(out, ensure_ascii=False, default=str))
 
-        pumper = asyncio.create_task(pump_sdk())
-        try:
-            await send_sdk_json({"type": "hello", "mode": "sdk", "base": sess.name, "active": "claude",
-                                 "last_used": "claude", "status": {"name": sess.name, "agent": "claude", **sess.status()}})
-            while True:
-                raw = await ws.receive_text()
-                try:
-                    cmd = json.loads(raw)
-                except ValueError:
-                    await q.put({"type": "result", "ok": False, "error": "JSON 아님"})
-                    continue
-                t = asyncio.create_task(run_sdk(cmd))
+        async def on_text(raw: str) -> None:
+            try:
+                cmd = json.loads(raw)
+            except ValueError:
+                return
+            if isinstance(cmd, dict):
+                t = asyncio.create_task(run(cmd))
                 tasks.add(t)
                 t.add_done_callback(tasks.discard)
-        except WebSocketDisconnect:
-            pass
-        finally:
-            sess.subscribers.discard(q)
-            pumper.cancel()
+
+        await subscribe(ws, stage_hub, stage_hello(), on_text)
 
     @app.get("/stage", include_in_schema=False)
     async def stage_page():

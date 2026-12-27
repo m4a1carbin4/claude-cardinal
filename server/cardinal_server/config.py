@@ -42,6 +42,11 @@ class Settings:
         return self.home / "sessions"
 
     @property
+    def stage_files(self) -> Path:
+        """세션이 스테이지로 보낸 첨부 (channel/stage_adapter.py)"""
+        return self.home / "outbox" / "stage"
+
+    @property
     def hooks_dir(self) -> Path:
         return self.home / "hooks"
 

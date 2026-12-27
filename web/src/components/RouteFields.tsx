@@ -12,15 +12,16 @@ export function RouteFields({ value, onChange }: { value: RouteInput; onChange: 
       <label>
         플랫폼
         <select value={value.platform} onChange={(e) => set({ platform: e.target.value as RouteInput['platform'] })}>
-          <option value="*">모든 채널</option>
+          <option value="*">모든 채널 (스테이지 빼고)</option>
           <option value="discord">discord</option>
           <option value="slack">slack</option>
+          <option value="stage">stage (스테이지)</option>
           <option value="local">local</option>
         </select>
       </label>
       <label>
         채널 (이름/ID)
-        <input value={value.channel ?? ''} placeholder="비우면 아무 채널" onChange={(e) => set({ channel: e.target.value || null })} />
+        <input value={value.channel ?? ''} placeholder={value.platform === 'stage' ? 'claude | agy | codex' : '비우면 아무 채널'} onChange={(e) => set({ channel: e.target.value || null })} />
       </label>
       <label>
         매칭

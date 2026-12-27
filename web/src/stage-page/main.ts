@@ -1,21 +1,20 @@
-// 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)를 이중화 관리자 세션에 붙임 (docs/stage.md).
-// claude 관리자 → 아로나, agy 관리자 → 프라나 (동일 스테이지 템플릿에서 모델·모션 데이터만 교체)
-import { ApiError, api, currentToken, wsUrl } from '../api';
+// 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)마다 채널 하나 (claude → 아로나, agy → 프라나, codex → 코덱스).
+// 슬랙·디스코드처럼 라우트로 이어진 세션과 메시지만 주고받음 (/ws/stage, docs/stage.md)
+import { ApiError, api, authUrl, currentToken, wsUrl } from '../api';
 import { BackgroundLayer, CharacterStage, SpineRenderer, unlockAudio, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
-import { createActivity } from './activity';
-import { createChat } from './chat';
+import { createChat, type Chat, type ChatFile, type Row } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
+import { driveChanged, mountDrive } from './drive';
 import { ReplyHistory, type Line } from './lines';
 import { mountMic, setPlayback, setReplying } from './mic';
+import { createNotifier } from './notify';
 import { pranaCharacter, pranaEmotion, pranaModel } from './prana';
 import { TtsManager } from './tts/manager';
 import { mountTts } from './tts/panel';
 import { stagePlayer, type PcmInput } from './tts/player';
 import './stage.css';
 
-// 관리자가 스테이지에서 온 말인지 알아보는 표시 (관리자 프롬프트에 같은 말이 있음)
-const MARK = '[스테이지]';
 const READ_ALL_KEY = 'cardinal.stage.readAll';
 const SOUND_KEY = 'cardinal.stage.sound';
 
@@ -72,7 +71,6 @@ const statusText = $<HTMLSpanElement>('status-text');
 const log = $<HTMLDivElement>('log');
 const form = $<HTMLFormElement>('say');
 const input = $<HTMLTextAreaElement>('say-text');
-const stopBtn = $<HTMLButtonElement>('stop');
 const stopPlayback = $<HTMLButtonElement>('stop-playback');
 const replayLast = $<HTMLButtonElement>('replay-last');
 const readAll = $<HTMLInputElement>('read-all');
@@ -83,7 +81,6 @@ if (new URLSearchParams(location.search).has('embed')) chatLink.hidden = true;
 const echo = $<HTMLDivElement>('echo');
 const adminBar = $<HTMLDivElement>('admin-bar');
 const adminReviveBtn = $<HTMLButtonElement>('admin-revive');
-const adminResetBtn = $<HTMLButtonElement>('admin-reset');
 const agentBtns = {
   claude: adminBar.querySelector<HTMLButtonElement>('button[data-agent="claude"]')!,
   agy: adminBar.querySelector<HTMLButtonElement>('button[data-agent="agy"]')!,
@@ -123,19 +120,63 @@ soundBox.addEventListener('change', () => {
   }
 });
 
-const chat = createChat(log);
-const note = (who: 'me' | 'admin' | 'sys' | 'failover', text: string, agent?: string) => chat.add(who, text, agent);
+const notifier = createNotifier({ sound: () => soundBox.checked, baseTitle: document.title });
+
+// 채널마다 대화 목록·다시 듣기를 따로 둠. 화면엔 고른 채널 것만
+interface ChannelView {
+  list: HTMLElement;
+  chat: Chat;
+  replies: ReplyHistory;
+}
+const views = Object.fromEntries(
+  ADMIN_AGENTS.map((a): [AdminAgent, ChannelView] => {
+    const list = document.createElement('div');
+    list.className = 'st-log';
+    list.setAttribute('role', 'log');
+    list.setAttribute('aria-live', 'polite');
+    list.hidden = true;
+    log.append(list);
+    return [a, { list, chat: createChat(list), replies: new ReplyHistory() }];
+  }),
+) as unknown as Record<AdminAgent, ChannelView>;
+let activeAgent: AdminAgent = 'claude';
+const note = (text: string) => views[activeAgent].chat.add('sys', text);
 
 // 대화 패널: 넓은 화면은 처음부터 열고(캐릭터 무대가 왼쪽으로 줄어듦), 좁은 화면(모바일·좁은 창·타일 칸)은
 // 접어서 캐릭터를 먼저 보여 줌. 오른쪽 위 버튼(H)으로 접고 열기 (body.chat-open, stage.css)
 const narrow = window.matchMedia('(max-width: 700px)');
-const panelToggle = mountPanelToggle([$('panel')], (visible) => document.body.classList.toggle('chat-open', visible), {
+const panelToggle = mountPanelToggle([$('panel')], (visible) => {
+  document.body.classList.toggle('chat-open', visible);
+  // 처음 만들 때는 드라이브 패널이 아직 없음 (아래에서 폭에 맞게 만듦)
+  if (visible && document.body.classList.contains('drive-open') && !roomy.matches) driveToggle.set(false);
+}, {
   visible: !narrow.matches,
   label: (v) => (v ? '✕ 대화 닫기' : '☰ 대화'),
   title: (v) => (v ? '대화 패널 접기 (H)' : '대화 패널 열기 (H)'),
 });
+// 왼쪽 드라이브 패널: 대화 패널과 같은 방식. 둘 다 펼쳐도 캐릭터 자리가 남는 폭에서만 처음부터 열고,
+// 그보다 좁으면 하나를 열 때 다른 하나를 접음
+const roomy = window.matchMedia('(min-width: 1100px)');
+let driveMounted = false;
+const driveToggle = mountPanelToggle([$('drive-panel')], (visible) => {
+  document.body.classList.toggle('drive-open', visible);
+  if (!visible) return;
+  if (!driveMounted) mountDrive($('drive'));
+  driveMounted = true;
+  if (!roomy.matches) panelToggle.set(false);
+}, {
+  visible: roomy.matches,
+  label: (v) => (v ? '✕ 드라이브 닫기' : '📁 드라이브'),
+  title: (v) => (v ? '드라이브 패널 접기 (D)' : '드라이브 패널 열기 (D)'),
+  key: 'd',
+  className: 'drive-toggle',
+});
 // 폭이 좁은 쪽 ↔ 넓은 쪽으로 넘어가면 그쪽 기본값으로 (창 크기 조절, 기기 회전)
 narrow.addEventListener('change', () => panelToggle.set(!narrow.matches));
+roomy.addEventListener('change', () => {
+  driveToggle.set(roomy.matches);
+  panelToggle.set(!narrow.matches);
+});
 
 // 입력창 높이(--say-h): 말풍선·내 말 표시·좁은 화면에서 열린 패널이 입력창을 피해 그 위에 오게
 new ResizeObserver(() => {
@@ -158,7 +199,7 @@ function showEcho(text: string) {
   echoTimer = window.setTimeout(() => echo.classList.remove('show'), Math.min(4000 + text.length * 80, 15000));
 }
 
-function setStatus(kind: 'ok' | 'busy' | 'off' | 'warn', text: string) {
+function setStatus(kind: 'ok' | 'off', text: string) {
   statusDot.className = `dot ${kind}`;
   statusText.textContent = text;
 }
@@ -175,14 +216,12 @@ let mountedAgent: AdminAgent | null = null;
 let stageReady: Promise<void> = Promise.resolve();
 let speechGen = 0; // hush/교체 시 이전 대기 대사 무효화
 let waiting = 0; // 캐릭터 준비를 기다리는 대사
-const replies = new ReplyHistory();
-let activity: ReturnType<typeof createActivity> | null = null;
 
 function updatePlaybackButtons() {
   const busy = waiting > 0 || !!stage?.agent.busy;
   stopPlayback.hidden = !busy;
   replayLast.hidden = busy;
-  replayLast.disabled = busy || !replies.last.length;
+  replayLast.disabled = busy || !views[activeAgent].replies.last.length;
 }
 
 /** 말 끊기: 지금 대사와 기다리는 대사, 생성 중인 음성까지 */
@@ -222,20 +261,15 @@ function switchCharacter(agent: AdminAgent) {
   });
   updatePlaybackButtons();
 
-  const anchor = $('stage').querySelector<HTMLElement>('.ba-stage__character')!;
-  if (!activity) {
-    activity = createActivity({ anchor, sound: () => soundBox.checked, baseTitle: document.title });
-  } else {
-    activity.setAnchor(anchor);
-  }
   // 개발자 도구에서 만져 보기용
-  Object.assign(window, { stage: nextStage, renderer: nextRenderer, tts, activity, switchCharacter });
+  Object.assign(window, { stage: nextStage, renderer: nextRenderer, tts, switchCharacter });
 
   stageReady = nextStage
     .start()
     .catch((e) =>
-      note('sys', `${profile.character.name} 캐릭터를 못 불러옴: ${(e as Error).message} (docs/stage.md 의 리소스 준비 참고)`),
-    );
+      note(`${profile.character.name} 캐릭터를 못 불러옴: ${(e as Error).message} (docs/stage.md 의 리소스 준비 참고)`),
+    )
+    .then(() => {});
 }
 
 /** 대사 한 줄: 캐릭터 전환 중이면 준비된 뒤 재생, 말할 수 있으면 음성도 같이 */
@@ -259,182 +293,182 @@ async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[] })
 mountTts($('tts'), tts, (text, audio) => void say({ text, emotion: null }, { preview: audio }));
 
 stopPlayback.addEventListener('click', () => {
-  replies.stop();
   hush();
 });
 replayLast.addEventListener('click', () => {
   if (replayLast.disabled) return;
   void unlockAudio().catch(() => {});
-  for (const line of replies.last) void say(line, { reply: replies.last });
+  const { last } = views[activeAgent].replies;
+  for (const line of last) void say(line, { reply: last });
 });
 
-// ---- 관리자 세션 연결 (/ws/stage: tmux 다중화 claude+agy+codex 또는 레거시 SDK) ----
+// ---- 스테이지 채널 연결 (/ws/stage) ----
 
-interface AgentInfo {
-  name: string;
-  agent: AdminAgent;
-  alive: boolean;
-  state: string;
-  tool?: string | null;
-  detail?: string | null;
-  exhausted?: { at: string; reason: string } | null;
+interface ChannelInfo {
+  channel: AdminAgent;
+  sessions: string[]; // 라우트로 이어져 있고 살아 있는 세션
+  connected: boolean;
+}
+interface Delivery {
+  status: 'pending' | 'sent' | 'failed';
+  error?: string | null;
+}
+interface StageMessage {
+  id: string;
+  from: 'user' | 'session';
+  text: string;
+  event_id: string | null; // 답장이면 그 이벤트, 세션이 먼저 한 말이면 null
+  files: ChatFile[];
+  delivery?: Delivery | null;
 }
 
 let ws: WebSocket | null = null;
-let mode: 'tmux' | 'sdk' = 'tmux';
-let activeAgent: AdminAgent = 'claude';
-let agentsInfo: Record<AdminAgent, AgentInfo> | null = null;
-let historyLoaded = false;
-let ourTurn = false; // 지금 도는 턴이 스테이지에서 보낸 것인지
+let channels: Partial<Record<AdminAgent, ChannelInfo>> = {};
+let admins: Partial<Record<AdminAgent, string>> = {}; // 채널 기본 관리자 세션 이름 (복구 버튼용)
+let unread = new Set<AdminAgent>();
+let seen = new Set<string>(); // 그린 메시지 ID (다시 붙었을 때 겹치지 않게)
+const sentRows = new Map<string, Row>(); // client_id·요청 ID → 내가 방금 보낸 줄
+const eventRows = new Map<string, { row: Row; status?: string }>(); // 이벤트 ID → 줄 (전달 결과 표시)
 
-function dotClass(info: AgentInfo | undefined): string {
-  if (!info || !info.alive) return 'dot off';
-  if (info.state === 'busy') return 'dot busy';
-  if (info.state === 'waiting') return 'dot warn';
-  return 'dot ok';
-}
-
-function renderAdminBar() {
-  if (mode !== 'tmux' || !agentsInfo) {
-    adminBar.hidden = true;
-    return;
-  }
-  adminBar.hidden = false;
+function renderChannels() {
   for (const a of ADMIN_AGENTS) {
     const btn = agentBtns[a];
-    const info = agentsInfo[a];
+    const info = channels[a];
     btn.classList.toggle('on', activeAgent === a);
-    btn.classList.toggle('exhausted', !!info?.exhausted);
-    const dot = btn.querySelector('.dot');
-    if (dot) dot.className = dotClass(info);
-    const label = PROFILES[a].shortLabel;
-    const suffix = info?.exhausted ? ' (소진)' : info && !info.alive ? ' (꺼짐)' : '';
-    btn.title = info?.exhausted
-      ? `${info.name}: 사용량 소진 (${info.exhausted.reason})`
-      : `${info?.name ?? label} (${info?.alive ? info.state : '꺼짐'})`;
-    const lbl = btn.querySelector('.lbl');
-    if (lbl) lbl.textContent = `${label}${suffix}`;
+    btn.classList.toggle('unread', unread.has(a));
+    btn.setAttribute('aria-pressed', String(activeAgent === a));
+    btn.querySelector('.dot')!.className = info?.connected ? 'dot ok' : 'dot off';
+    btn.title = info?.connected ? `연결된 세션: ${info.sessions.join(', ')}` : '연결된 세션 없음';
+    views[a].list.hidden = activeAgent !== a;
   }
-  const cur = agentsInfo[activeAgent];
-  adminReviveBtn.hidden = !!cur?.alive;
-  adminResetBtn.hidden = !agentsInfo.claude?.exhausted;
-  if (cur?.name) {
-    chatLink.href = `/#s=${encodeURIComponent(cur.name)}`;
-    chatLink.textContent = `${cur.name} 터미널`;
-  }
+  const cur = channels[activeAgent];
+  adminReviveBtn.hidden = !cur || cur.connected || !admins[activeAgent];
+  const name = cur?.sessions[0];
+  chatLink.href = name ? `/#s=${encodeURIComponent(name)}` : '/';
+  chatLink.textContent = name ? `${name} 열기` : '카디널';
+  if (cur) setStatus(cur.connected ? 'ok' : 'off', cur.connected ? '연결됨' : '연결된 세션 없음');
 }
 
-function speak(text: string) {
-  for (const line of replies.append(text)) void say(line, { reply: replies.last });
+function selectChannel(a: AdminAgent) {
+  activeAgent = a;
+  unread.delete(a);
+  switchCharacter(a);
+  renderChannels();
   updatePlaybackButtons();
+  views[a].chat.toBottom();
 }
 
-const agentLabel = (a: string | undefined) => (isAdminAgent(a) ? PROFILES[a].character.name : (a ?? '관리자'));
-
-function applyAdminState(m: any) {
-  if (m.mode === 'tmux' || m.mode === 'sdk') mode = m.mode;
-  if (isAdminAgent(m.active)) activeAgent = m.active;
-  if (m.agents) agentsInfo = m.agents;
-  switchCharacter(activeAgent);
-  renderAdminBar();
-
-  const s = m.status ?? m;
-  activity?.update(s);
-  chat.typing(!!s.alive && s.state === 'busy');
-  stopBtn.hidden = !(s.alive && s.state === 'busy');
-  const tag = mode === 'tmux' ? `[${PROFILES[activeAgent].character.name}] ` : '';
-  if (!s.alive) setStatus('off', `${tag}관리자 꺼져 있음`);
-  else if (s.state === 'busy') setStatus('busy', s.tool ? `${tag}작업 중 · ${s.tool}` : `${tag}생각 중…`);
-  else if (s.state === 'waiting') setStatus('warn', `${tag}확인 대기 · 터미널에서 답해 주세요`);
-  else setStatus('ok', `${tag}대기`);
+function showDelivery(row: Row, d: Delivery) {
+  if (d.status === 'pending') row.state('전달 중…');
+  else if (d.status === 'sent') row.state('전달됨');
+  else row.state(`전달 실패: ${/waiting$/.test(d.error ?? '') ? '세션이 터미널에서 확인을 기다리는 중' : (d.error ?? '')}`, true);
 }
 
-function loadHistoryOnce(items: any[] | undefined) {
-  if (historyLoaded || !Array.isArray(items) || !items.length) return;
-  historyLoaded = true;
-  for (const e of items.slice(-12)) {
-    if (e.kind === 'handover') {
-      note('failover', `⚡ ${e.from} → ${e.to} 승계 (${e.reason || '전환'})`);
-    } else if (e.kind === 'turn') {
-      if (e.prompt) note('me', String(e.prompt).replace(MARK, '').trim());
-      const clean = String(e.reply || '').replace(/\[emo:\d{1,2}\]\s*/g, '').trim();
-      if (clean) {
-        note('admin', clean, agentLabel(e.agent));
-        replies.append(String(e.reply));
-      }
+// 보낸 말의 답을 기다리는 동안은 호출어 없이 받음. 답이 안 오면 이만큼 뒤에 그만둠
+const REPLY_WAIT_MS = 120_000;
+let awaiting: number | undefined;
+function awaitReply(on: boolean) {
+  clearTimeout(awaiting);
+  setReplying(on);
+  if (on) awaiting = window.setTimeout(() => setReplying(false), REPLY_WAIT_MS);
+}
+
+const shownText = (text: string) => text.replace(/\[emo:\d{1,2}\]\s*/g, '').trim();
+
+/** 메시지 한 줄 그리기. 지난 기록과 실시간이 같이 씀 */
+function draw(a: AdminAgent, m: StageMessage) {
+  seen.add(m.id);
+  const { chat } = views[a];
+  if (m.from === 'user') {
+    const row = chat.add('me', m.text);
+    eventRows.set(m.id, { row, status: m.delivery?.status });
+    if (m.delivery?.status === 'failed') showDelivery(row, m.delivery);
+    return;
+  }
+  const files = m.files.map((f) => ({ ...f, url: authUrl(f.url) }));
+  const text = shownText(m.text);
+  if (text || files.length) chat.add('admin', text, PROFILES[a].character.name, files);
+}
+
+function onStageMessage(a: AdminAgent, m: StageMessage, clientId?: string) {
+  if (seen.has(m.id)) return;
+  const mine = clientId ? sentRows.get(clientId) : undefined;
+  if (mine) {
+    // 이 창에서 보낸 말: 이미 그려 놨으니 이벤트 ID 만 이어 둠
+    seen.add(m.id);
+    eventRows.set(m.id, { row: mine, status: m.delivery?.status });
+    if (m.delivery) {
+      showDelivery(mine, m.delivery);
+      if (m.delivery.status === 'failed') awaitReply(false);
     }
+    return;
   }
+  draw(a, m);
+  if (m.from !== 'session') return;
+  const lines = views[a].replies.add(m.text);
+  notifier.message();
+  if (a === activeAgent) awaitReply(false);
+  else {
+    unread.add(a);
+    renderChannels();
+  }
+  if (a === activeAgent || readAll.checked) for (const line of lines) void say(line, { reply: lines });
   updatePlaybackButtons();
+}
+
+function onHello(m: any) {
+  admins = m.admins ?? {};
+  // 다시 붙었을 때도 서버 기록으로 새로 그림 (끊긴 사이 온 말까지. 소리로는 안 읽음)
+  seen = new Set();
+  sentRows.clear();
+  eventRows.clear();
+  for (const a of ADMIN_AGENTS) {
+    views[a].chat.clear();
+    for (const msg of (m.history?.[a] ?? []) as StageMessage[]) {
+      draw(a, msg);
+      if (msg.from === 'session') views[a].replies.add(msg.text);
+    }
+    views[a].chat.toBottom();
+  }
+  onChannels(m.channels);
+  updatePlaybackButtons();
+}
+
+function onChannels(list: ChannelInfo[] | undefined) {
+  channels = Object.fromEntries((list ?? []).map((c) => [c.channel, c]));
+  renderChannels();
 }
 
 function onMessage(m: any) {
   switch (m.type) {
     case 'hello':
-      applyAdminState(m);
-      loadHistoryOnce(m.history);
+      onHello(m);
       break;
-    case 'state':
-      applyAdminState(m);
+    case 'channels':
+      onChannels(m.channels);
       break;
-    case 'turn_start':
-      ourTurn = m.origin === 'stage' || String(m.prompt ?? '').startsWith(MARK);
-      if (isAdminAgent(m.agent)) {
-        activeAgent = m.agent;
-        switchCharacter(activeAgent);
-        renderAdminBar();
-      }
-      replies.begin();
-      setReplying(ourTurn); // 호출어: 스테이지 턴이 도는 동안과 끝난 뒤 잠깐은 이름 없이 받음
+    case 'message':
+      if (isAdminAgent(m.channel)) onStageMessage(m.channel, m.message, m.client_id);
       break;
-    case 'turn':
-      replies.finish();
-      ourTurn = false;
-      setReplying(false);
-      break;
-    case 'failover': {
-      const from: AdminAgent = isAdminAgent(m.from) ? m.from : 'claude';
-      const to: AdminAgent = isAdminAgent(m.to) ? m.to : 'agy';
-      const reason = m.reason ? ` (${m.reason})` : '';
-      note('failover', `⚡ ${PROFILES[from].character.name}(${from}) → ${PROFILES[to].character.name}(${to}) 작업 승계${reason}`);
-      activeAgent = to;
-      switchCharacter(to);
-      renderAdminBar();
-      if (m.prompt) {
-        void say({
-          text: from === 'claude' && to === 'agy'
-            ? '클로드 사용량이 소진되어 프라나가 이어서 처리하겠습니다.'
-            : `${PROFILES[to].character.name}가 작업을 이어받겠습니다.`,
-          emotion: 4,
-        });
-      }
+    case 'delivery': {
+      const e = eventRows.get(m.event_id);
+      // 여러 세션이 받는 채널이면 하나라도 받았으면 전달된 것
+      if (!e || e.status === 'sent') break;
+      e.status = m.status;
+      showDelivery(e.row, m);
+      if (m.status === 'failed' && m.channel === activeAgent) awaitReply(false);
       break;
     }
-    case 'pending':
-      activity?.update({ alive: true, state: 'waiting' });
-      note('sys', `관리자(${m.session ?? activeAgent}) 확인 대기: ${m.detail ?? m.pending?.tool ?? '질문'} → 터미널 탭에서 확인해 주세요`);
+    case 'drive':
+      driveChanged(m.path);
       break;
-    case 'result':
-      if (!m.ok) note('sys', `실패: ${m.error ?? ''}`);
-      break;
-    case 'message': {
-      // tmux 모드: { type: 'message', agent, session, text }
-      if (typeof m.text === 'string') {
-        const text = m.text.trim();
-        if (!text) return;
-        note('admin', text.replace(/\[emo:\d{1,2}\]\s*/g, ''), mode === 'tmux' ? agentLabel(m.agent ?? activeAgent) : agentLabel(undefined));
-        if (ourTurn || readAll.checked) speak(text);
-        break;
-      }
-      // 레거시 SDK 모드: { type: 'message', message: AssistantMessage }
-      const msg = m.message;
-      if (msg?.type !== 'AssistantMessage' || msg.parent_tool_use_id) return;
-      const text = (msg.content ?? [])
-        .filter((b: any) => b.type === 'TextBlock' && b.text)
-        .map((b: any) => b.text as string)
-        .join('\n\n');
-      if (!text) return;
-      note('admin', text.replace(/\[emo:\d{1,2}\]\s*/g, ''), agentLabel(undefined));
-      if (ourTurn || readAll.checked) speak(text);
+    case 'result': {
+      const row = sentRows.get(m.id);
+      if (m.ok) break;
+      if (row) {
+        row.state(`전달 실패: ${m.error ?? ''}`, true);
+        awaitReply(false);
+      } else note(`실패: ${m.error ?? ''}`);
       break;
     }
   }
@@ -449,20 +483,19 @@ function connectStage() {
       retry = 1000;
     };
     sock.onmessage = (e) => {
+      let m: unknown;
       try {
-        onMessage(JSON.parse(e.data));
+        m = JSON.parse(e.data);
       } catch {
-        // JSON 아니면 무시
+        return; // JSON 아니면 무시
       }
+      onMessage(m);
     };
     sock.onclose = (e) => {
       ws = null;
-      ourTurn = false;
-      replies.finish();
-      setReplying(false);
-      activity?.update({ alive: false });
+      awaitReply(false);
       setStatus('off', e.code === 4401 ? '토큰 필요 (메인 화면에서 입력)' : '연결 끊김 · 다시 붙는 중');
-      if (e.code === 4401 || e.code === 4404) return;
+      if (e.code === 4401) return;
       setTimeout(open, retry);
       retry = Math.min(retry * 2, 15000);
     };
@@ -470,50 +503,41 @@ function connectStage() {
   open();
 }
 
+let sendSeq = 0;
+const newId = () => `${Date.now().toString(36)}-${(sendSeq++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
 function sendWs(payload: Record<string, unknown>): boolean {
   if (!ws || ws.readyState !== WebSocket.OPEN) {
-    note('sys', '관리자에 안 붙어 있어요');
+    note('서버에 안 붙어 있어요');
     return false;
   }
-  ws.send(JSON.stringify({ id: `st${Date.now().toString(36)}`, ...payload }));
+  ws.send(JSON.stringify({ id: newId(), channel: activeAgent, ...payload }));
   return true;
 }
 
 // 보냈으면 true (입력창 비우기용)
 function sendText(text: string): boolean {
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
-    note('sys', '관리자에 안 붙어 있어요');
-    return false;
-  }
-  const payload =
-    mode === 'tmux'
-      ? { type: 'send', text, agent: activeAgent }
-      : { type: 'send', text: `${MARK} ${text}`, wait: false };
-  sendWs(payload);
-  note('me', text);
+  const id = newId();
+  if (!sendWs({ type: 'send', text, id, client_id: id })) return false;
+  const { chat } = views[activeAgent];
+  sentRows.set(id, chat.add('me', text));
   chat.toBottom();
+  awaitReply(true);
   showEcho(text);
   return true;
 }
 
 for (const a of ADMIN_AGENTS) {
   agentBtns[a].addEventListener('click', () => {
-    if (mode !== 'tmux' || activeAgent === a) return;
-    activeAgent = a;
-    switchCharacter(a);
-    renderAdminBar();
-    sendWs({ type: 'select', agent: a });
+    if (activeAgent === a) return;
+    awaitReply(false);
+    selectChannel(a);
+    if (ws?.readyState === WebSocket.OPEN) sendWs({ type: 'select' });
   });
 }
 
 adminReviveBtn.addEventListener('click', () => {
-  sendWs({ type: 'revive', agent: activeAgent });
-  note('sys', `${activeAgent} 관리자 세션 복구 요청…`);
-});
-
-adminResetBtn.addEventListener('click', () => {
-  sendWs({ type: 'reset_exhausted' });
-  note('sys', '클로드 사용량 소진 표시를 해제했습니다');
+  if (sendWs({ type: 'revive' })) note(`${admins[activeAgent]} 세션 복구 요청…`);
 });
 
 form.addEventListener('submit', (e) => {
@@ -534,7 +558,7 @@ mountMic($('mic'), (text, send) => {
   fitInput();
   input.focus();
 }, () => {
-  // 호출어: 이름만 불렀을 때 대답 (관리자에겐 안 보냄)
+  // 호출어: 이름만 불렀을 때 대답 (세션에는 안 보냄)
   const list = PROFILES[activeAgent].wakeReplies;
   const reply = list[Math.floor(Math.random() * list.length)];
   void say(reply);
@@ -545,27 +569,18 @@ input.addEventListener('keydown', (e) => {
     form.requestSubmit();
   }
 });
-stopBtn.addEventListener('click', () => {
-  sendWs({ type: 'interrupt', ...(mode === 'tmux' ? { agent: activeAgent } : {}) });
-});
-
 api.health().then(
   (h) => {
-    const admin = h.admin;
-    const initial: AdminAgent = admin && isAdminAgent(admin.active) ? admin.active : 'claude';
-    activeAgent = initial;
-    switchCharacter(initial);
-    if (!admin) {
-      setStatus('off', '관리자 세션 없음 (CARDINAL_ADMIN 확인)');
-      return;
-    }
-    chatLink.href = `/#s=${encodeURIComponent(admin.name)}`;
-    chatLink.textContent = admin.backend === 'sdk' ? `${admin.name} 대화 탭` : `${admin.name} 터미널`;
+    selectChannel(isAdminAgent(h.admin?.active) ? h.admin.active : 'claude');
     connectStage();
   },
   (e) => {
-    switchCharacter('claude');
-    setStatus('off', e instanceof ApiError && e.status === 401 ? '토큰 필요 (메인 화면에서 입력)' : '서버에 못 붙음');
+    selectChannel('claude');
+    if (e instanceof ApiError && e.status === 401) setStatus('off', '토큰 필요 (메인 화면에서 입력)');
+    else {
+      setStatus('off', '서버에 못 붙음 · 다시 붙는 중');
+      connectStage();
+    }
   },
 );
 

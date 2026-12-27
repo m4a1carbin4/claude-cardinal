@@ -5,6 +5,10 @@ export interface PanelToggleOptions {
   label?: (visible: boolean) => string;
   /** Accessible name / tooltip for each state (defaults to the label). */
   title?: (visible: boolean) => string;
+  /** Shortcut key (default 'h'). */
+  key?: string;
+  /** Extra class on the button. */
+  className?: string;
 }
 
 export interface PanelToggle {
@@ -13,7 +17,7 @@ export interface PanelToggle {
   toggle(): void;
 }
 
-/** Adds a corner button (and the H key) that shows / hides every overlay panel at once. */
+/** Adds a corner button (and a shortcut key) that shows / hides every overlay panel at once. */
 export function mountPanelToggle(
   panels: HTMLElement[],
   onChange?: (visible: boolean) => void,
@@ -22,7 +26,7 @@ export function mountPanelToggle(
   const label = options.label ?? ((v) => (v ? 'Hide panels (H)' : 'Show panels (H)'));
   const title = options.title ?? label;
   const button = document.createElement('button');
-  button.className = 'panel-toggle';
+  button.className = ['panel-toggle', options.className].filter(Boolean).join(' ');
   button.type = 'button';
   document.body.append(button);
 
@@ -51,7 +55,7 @@ export function mountPanelToggle(
 
   button.addEventListener('click', () => handle.toggle());
   document.addEventListener('keydown', (e) => {
-    if (e.key.toLowerCase() !== 'h' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key.toLowerCase() !== (options.key ?? 'h') || e.metaKey || e.ctrlKey || e.altKey) return;
     const target = e.target;
     if (target instanceof Element && target.closest('input, select, textarea, [contenteditable]')) return;
     handle.toggle();

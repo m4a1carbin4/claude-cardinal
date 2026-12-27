@@ -59,6 +59,11 @@ class Adapter(Protocol):
     # 선택: 플랫폼에서 이전 대화를 직접 가져옴 (없으면 카디널 DB 기록만). slack 만 구현
     # async def history(self, event: dict, n: int, scope: str) -> list[dict]: ...
 
+    # 선택: 라우터가 알려 줌 (화면이 카디널 안에 있는 stage 만 씀)
+    # async def on_event(self, event: dict, matched: list[str]) -> None: ...  (받은 말이 기록됨, 라우트에 걸린 세션들)
+    # async def on_delivery(self, event: dict, session: str, status: str, error: str | None) -> None: ...
+    # async def on_routes_changed(self) -> None: ...
+
 
 def split_text(text: str, limit: int) -> list[str]:
     """글자 수 제한 넘으면 줄 단위로 최대한 안 끊기게 나눔"""

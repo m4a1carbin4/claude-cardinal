@@ -421,18 +421,18 @@ task_started → item_completed(UserMessage) → item_completed(AgentMessage: co
 
 ### Admins and the stage
 
-With `CARDINAL_ADMIN_BACKEND=tmux` (default) the admin is **claude + agy + codex**: a `<base>-codex` session starts too (skipped alone if the `codex` CLI isn't on PATH). The stage has a `codex · 코덱스` button. Automatic usage-limit failover stays claude → agy; codex is a manual pick / handover target. See [admin-session.en.md](admin-session.en.md) and [stage.en.md](stage.en.md).
+With `CARDINAL_ADMIN_BACKEND=tmux` (default) the admin is **claude + agy + codex**: a `<base>-codex` session starts too (skipped alone if the `codex` CLI isn't on PATH). The stage has a `codex · 코덱스` button. It connects to the stage through a channel route. There is no automatic usage-limit failover (switch channels yourself). See [admin-session.en.md](admin-session.en.md) and [stage.en.md](stage.en.md).
 
 ### Verified / not working
 
 Verified (codex-cli 0.160 → 0.177.4, temporary `CARDINAL_HOME`, ports 7889/7890):
 - CLI `new --agent codex --trust --prompt --wait` → `idle`; a Cardinal MCP tool (`ping_card` on a fake server) call succeeded (the `X-Cardinal-Instance`/`X-Cardinal-Key` headers came from the environment); `send --wait` (including multi-line) → the answer and tool list through `report`/`last`; the instructions (`developer_instructions`) took effect.
 - Approval wait → `waiting` + detail; `keys Escape` → `idle`/`Interrupted`; `keys Escape` while busy interrupts. `kill` then `revive` → same conversation via `resume`, `idle` (Ready).
-- Server: the 3-way admin starts; talking to `agent: codex` over the stage websocket got an answer (recorded in `stage-history.md`). Both rollout parsers (Python/TS) were checked against real files.
+- Server: the 3-way admin starts; talking to `agent: codex` over the stage websocket got an answer. Both rollout parsers (Python/TS) were checked against real files.
 
 Not working / unverified:
 - There is no dedicated Spine asset for the stage character: codex uses the Arona model with a different name and lines.
-- Automatic failover (usage limit) is claude → agy only. There is no detection of codex usage-limit messages.
+- There is no automatic failover on a usage limit (see [Stage](stage.en.md#removed-automatic-failover-and-shared-history)).
 - When an MCP tool asks for approval through `PermissionRequest` (tools not set to `approve`), the screen check has no command line (`$ …`), so the detail may be short.
 - Model and account limits follow the user's codex setup (Cardinal only passes `--model` etc. through `-- …`).
 - Conversations created during testing stay in `~/.codex/sessions` and the `codex resume` list (clean up with `codex delete <ID>`).

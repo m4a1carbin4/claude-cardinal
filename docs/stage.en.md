@@ -1,8 +1,8 @@
-# Stage (talk to the admin through a character)
+# Stage (a channel where you talk to a character)
 
-[한국어](stage.md) · Related: [admin session](admin-session.en.md), [SDK mode](sdk-mode.en.md)
+[한국어](stage.md) · Related: [admin session](admin-session.en.md), [server channels and routes](server.en.md), [Cardinal MCP](mcp.en.md)
 
-The `/stage` page. A character (Arona) and a background fill the screen, and what you type in the input box under the character **goes straight to the admin session**. The admin's replies come out as the character's speech bubbles, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
+The `/stage` page. A character and a background fill the screen, and what you type in the input box under the character reaches a session **as a routed event**, just like a Slack or Discord message. What the session sends with `reply` or `router_send` comes out as the character's speech bubbles and voice, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
 
 The `스테이지` chip at the top of the main UI opens it in a new tab (shown only when there is an admin session).
 
@@ -26,31 +26,70 @@ Without them the page shows "캐릭터를 못 불러옴" (couldn't load the char
 
 `/stage-assets` requires the same token as the API (`CARDINAL_TOKEN`). The spine loader can't add headers, so the stage page sets a `cardinal_token` cookie (path `/stage-assets` only).
 
-## Flow
+## Channels
 
-1. The page gets the admin's name from `/api/health` and connects to `/ws/sdk/<admin>`
-2. What you type is sent as `[스테이지] <text>`. The admin prompt says to answer such messages briefly, without markdown, with `[emo:NN]` expressions
-3. The server sends `turn_start` (`origin`, `prompt`) when a turn starts → the page knows whether the current turn came from the stage
-4. Only replies (`AssistantMessage` text) to stage turns are spoken. Replies to work from elsewhere (web chat tab, channels, MCP) only go to the log on the left. Turn on `다른 곳 대화도 읽기` (read other conversations too) to speak those as well
-5. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
+Stage is one platform on the router (`platform: stage`, `channel/stage_adapter.py`) with three channels, one per character.
+
+| Channel | Character | Session connected by default |
+| --- | --- | --- |
+| `claude` | Arona | `cardinal-claude` (the SDK admin with `CARDINAL_ADMIN_BACKEND=sdk`) |
+| `agy` | Prana | `cardinal-agy` |
+| `codex` | Codex | `cardinal-codex` |
+
+1. The page connects to `/ws/stage`; the server sends each channel's connected sessions and recent conversation
+2. What you type enters `Router.handle` as a message on the selected channel, and the routed session receives `[cardinal:event <ID>] stage #claude · 사용자`. One line about tone and expressions follows the body; the record (`channel_events`) keeps exactly what you typed
+3. The session's `reply` shows up in that channel at once. It can reply more than once (progress, then result). **Plain response text does not reach the stage**
+4. A session can also speak first with `router_send(channel="claude", text=…)`. `router_send_targets` lists the `stage` channel
+5. `event_history` returns past conversation per channel: what you said, replies, and messages the session sent first. Channels never mix
+6. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
+
+Messages that arrive while the page is closed stay in the record and appear next time (not spoken). Image attachments show inline, others as links; they are stored in `~/.cardinal/outbox/stage/`.
+
+**Routes**: when an admin session starts, the server adds a default route for its own channel (all messages, `history` 100, `history_source` db, `allow_send`). Change it like any other route, in the web UI or with `route_list` / `route_add` / `route_delete`.
+
+- An ordinary worker can be attached too: `route_add(session="my-worker", platform="stage", channel="agy", history=100, history_source="db", allow_send=true)`. If two sessions are on a channel, both receive the message
+- To move a channel to another session, add the new route first, then delete the default one. The default route is not recreated while any route covers that channel (if none does, it comes back on the next server start or revive)
+- A `platform: "*"` route does **not** receive stage messages. Only routes that say `stage` do, so what you tell a character does not leak to an unrelated session
+
+**Delivery status**: under your message you see `전달 중…` (delivering) → `전달됨` (delivered), or `전달 실패: <reason>` (failed). The stage knows only whether a session is connected and whether delivery worked; it does not show what the session is doing (busy, current tool). To stop running work or answer a permission prompt, open the session's terminal from the link at the top. If the connected admin session is down, a `복구` (revive) button appears.
+
+### Removed: automatic failover and shared history
+
+The old stage worked by watching the admin sessions' transcripts and screens. As an independent channel it no longer does, so the features built on that are gone.
+
+- **Automatic failover from claude to agy on a usage limit**: gone. If claude is out of quota or silent, switch channels yourself with the `agy · 프라나` button and say it again
+- **The `[인수인계]` (handover) summary added when switching agents**: gone. Sessions hand work over through `/sessions/cardinal/NOTES.md` and `channel_post`
+- `stage-history.md` / `stage-history.jsonl`: no longer written. The files stay as an archive
+- The `작업 중단` (cancel job) button, the activity badge, and `/api/stage/admin` (GET), `select`, `handover`, `reset-exhausted`
+
+**Importing old history**: on start the server copies the turns in `/sessions/<admin name>/stage-history.jsonl` into the per-channel record. The original is only read. Only when there are new turns to copy, the DB is first backed up to `cardinal.db.bak-<date>`. IDs come from the line content, so restarting never duplicates anything. Failover entries are not conversation and are skipped.
+
+## Screen
 
 **Input box**: always floats at the bottom centre of the stage, so you can type and send without opening the panel (phones too). Its bottom row has 🎤 voice input, `■ 재생 중단` (stop playback) or `↻ 다시 재생` (replay) and `↑` send; `Enter` sends, `Shift+Enter` adds a line. The box grows with the text up to 160 px, and the speech bubble and the sent-message echo sit just above it.
 
-**Right-hand chat panel** (ChatGPT style): status and the `Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` switch (the codex admin, Codex CLI, has no Spine asset of its own: it reuses the Arona model with a different name and lines) → conversation → a collapsed `설정 · 목소리` (settings · voice) section, all in one column. The top-right `☰ 대화` / `✕ 대화 닫기` button (or `H`) collapses and opens it.
+**Right-hand chat panel** (ChatGPT style): connection status and the `Claude · 아로나` / `agy · 프라나` / `codex · 코덱스` channel switch (codex has no Spine asset of its own: it reuses the Arona model with a different name and lines) → that channel's conversation → a collapsed `설정 · 목소리` (settings · voice) section. Switching channels changes the character and the conversation together; a red dot marks a channel with new messages you have not seen. The top-right `☰ 대화` / `✕ 대화 닫기` button (or `H`) collapses and opens it.
 
-- Your messages are rounded bubbles on the right; admin replies are plain text on the left under the agent's name (code blocks, `inline code` and **bold** are formatted; the name line is skipped when the same agent keeps talking). Failovers, waiting-for-answer and failures are small centered notes.
-- Three dots while the admin works. The list follows new messages only when you are near the bottom.
-- Only the last 200 lines stay in the DOM. On connect the page first fills in the last 12 turns the server sends.
+- Your messages are rounded bubbles on the right with the delivery result below; session replies are plain text on the left under the character's name (code blocks, `inline code` and **bold** are formatted; the name line is skipped when it keeps talking).
+- The list follows new messages only when you are near the bottom.
+- Only the last 200 lines per channel stay in the DOM. On connect the page first fills in each channel's recent conversation.
 - Wide screens (over 700 px): open from the start; while open, the stage (and the input box) shrink to the left to make room (34vw, 320–440 px).
 - Narrow screens (700 px or less: phones, narrow windows, Cardinal tile panes): **collapsed at first**, so you see just the character and the input box. Opened, the panel covers the screen but leaves the input box visible at the bottom, so you can keep typing while reading.
 - Resizing the window or rotating the phone across 700 px switches to that side's default (open when wide, collapsed when narrow).
 
+**Left-hand drive panel**: browse and preview every session folder (`/sessions/*`) and the shared one (`/shared`). Images, video, audio, PDF and text (up to 2 MB) open inside the panel; `↗` opens a new tab, `⬇` downloads. When a session adds a file, the folder you are viewing updates. Edit and delete in Cardinal's drive tab.
+
+- Same width and collapsing behaviour as the chat panel. The top-left `📁 드라이브` / `✕ 드라이브 닫기` button (or `D`) toggles it
+- 1100 px and up: both panels start open with the character between them. 700–1100 px: only the chat starts open, and opening one collapses the other (there is no room for the character otherwise). 700 px or less: both start collapsed; opened, a panel covers the screen but leaves the input box
+- Path checks are the web drive API's own (`..` and links pointing outside are refused). See [web drive](drive.en.md)
+
 Also:
 
 - 🎤 voice input: see [Voice input](#voice-input) below
-- Use `재생 중단` to stop playback and `작업 중단` in the panel to cancel an admin job.
-- If the admin asks a question (permission / AskUserQuestion), the log says so. Answer it in the main UI's chat tab
-- Touching the character (head pats, tapping the halo or body) reacts only on the page and is not sent to the admin (saves tokens)
+- `재생 중단` stops playback only; the session keeps working
+- If the session is waiting for confirmation in its terminal, your message shows `전달 실패`. Answer there and send it again
+- When a message arrives while you are in another tab or app, the tab title shows `(count)` and the app badge is set (when installed as a PWA). `알림음` adds a short chime (after you have touched the page once; off by default)
+- Touching the character (head pats, tapping the halo or body) reacts only on the page and is not sent to the session (saves tokens)
 - `H` or the top-right button collapses / opens the chat panel (while collapsed, what you sent shows briefly above the input box, on the right)
 - From devtools: `stage.agent.play({ text, emotion })`, `renderer.setExpression('05')`
 
@@ -64,9 +103,9 @@ Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemo
 | 누르는 동안 (push-to-talk) | Hold 🎤 or Space. The mic closes after one minute of inactivity | Send on release |
 | 계속 듣기 (hands-free) | Toggle with 🎧 or M. Stage detects each utterance | Send once per utterance |
 
-**During audio playback** Stage pauses the microphone track and capture processor. Speech and noise cannot interrupt playback. **■ 재생 중단** stops audio, bubbles, pending lines and synthesis for this reply. Later paragraphs remain in the log and in the replay. Hands-free capture resumes after a 240 ms echo tail, whether playback finished or was stopped. Text-only bubbles leave the mic active.
+**During audio playback** Stage pauses the microphone track and capture processor. Speech and noise cannot interrupt playback. **■ 재생 중단** stops audio, bubbles, pending lines and synthesis for this reply. Hands-free capture resumes after a 240 ms echo tail, whether playback finished or was stopped. Text-only bubbles leave the mic active.
 
-**↻ 다시 재생** replays the last reply from the start, including expressions and every paragraph received so far. It sends no prompt and creates no new log entry. Stage holds up to 16 MiB of completed synthesized audio for the last reply in memory. It can synthesize missing lines again, including after loading tmux history. With speech disabled, replay shows bubbles only. **작업 중단** in the chat panel cancels the admin job separately.
+**↻ 다시 재생** replays the last reply from the start, including expressions. Each message a session sends is one reply. It sends no prompt and creates no new log entry. Stage holds up to 16 MiB of completed synthesized audio for the last reply in memory. It can synthesize missing lines again, including after loading history. With speech disabled, replay shows bubbles only.
 
 ### On-device models
 
@@ -89,6 +128,11 @@ ONNX Runtime Web runs in the PWA via WebAssembly. The default configuration down
 ### Voice tests
 
 Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay tests. Run `pnpm build`, install Chromium with `pnpm exec playwright-core install chromium` or set `CHROMIUM_PATH`, then run `pnpm run test:stage`. The browser test uses a simulated admin and synthesizer with real capture, Silero and playback. `STAGE_ASR_E2E=1 pnpm run test:stage` also downloads the models and [public Korean samples](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/tree/main/test_wavs) and checks playback boundaries and a mid-sentence pause. Set `STAGE_DIST` for a custom build directory.
+
+### Channel tests
+
+- `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), the import, path guards
+- `cd web && pnpm build && pnpm test:stage-channel`: starts a real server on a temporary home and random port (`server/tests/stage_server.py`, fake sessions) and checks the round trip, speech, the drive panel and screen widths in a browser. `PYTHON` (default `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS` (screenshot folder)
 
 ## Voice (TTS)
 
@@ -125,21 +169,6 @@ Named by showing each one. The admin prompt has the same list.
 | 15 | troubled | 32 | big smile |
 | 16 | embarrassed fluster (sweat) | 99 | calm, eyes closed |
 
-## Admin activity badge
-
-A small badge beside the character's head (right of the halo) shows what the admin session is doing. It stays visible with panels hidden and on small phone screens (pushed inside the viewport on narrow screens).
-
-| State | Badge | When |
-| --- | --- | --- |
-| Idle | hidden | idle |
-| Thinking | three bouncing dots | busy, no tool |
-| Working | spinner + tool name (the `mcp__server__` prefix is stripped) | busy, tool running |
-| Needs you | amber `!`, pulsing | waiting (question or permission) |
-
-Alerts: when an answer is needed the tab title gets a `❗` prefix. If it needs you, or a task longer than 15 s finishes, while you are away (another tab/app), the app badge (when installed as a PWA) and a `✓` title appear and clear when you return. The panel's "sound" checkbox adds a short chime (rising pair when an answer is needed, falling pair when a long task ends; only after you have touched the page once, a browser rule). Sound is off by default. No animation with reduced-motion.
-
-Code: `web/src/stage-page/activity.ts` (try it in dev tools: `activity.update({ alive: true, state: 'busy', tool: 'Bash' })`).
-
 ## Embedding in the Cardinal tile view
 
 In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (or `🎭 스테이지` in a pane's dropdown) to show the Stage next to session panes. It embeds `/stage?embed=1` in an `iframe`, so it works the same; only the link back to Cardinal is hidden. See [Web UI](web-ui.en.md).
@@ -161,24 +190,29 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 
 | File | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection and input, `chat.ts` conversation list (bubbles, formatting, dots), `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` character config, `stage.css`) |
+| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/` | `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |
 | `web/vite.config.ts` | `stage.html` build input, dev server `/stage-assets` proxy |
-| `server/cardinal_server/app.py` | `/stage`, `/stage-assets/…` |
-| `server/cardinal_server/sdk.py` | `turn_start` event, stage rules and expression list in the admin prompt |
+| `server/cardinal_server/channel/stage_adapter.py` | the stage channel adapter: sending, attachments, connection state, history for the page |
+| `server/cardinal_server/stage.py` | default routes, importing old history |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/files/…`, `/api/stage/admin/revive`, `/stage`, `/stage-assets/…` |
+| `server/cardinal_server/sdk.py`, `src/session.ts` | stage rules and expression list in the admin prompt |
 | `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS` |
 
 ## Tested
 
-SDK server on a scratch home and port 7889, assets linked to BA-REA:
+As a channel (isolated server + headless Chromium with fake sessions, so **a real model answering was not tested**):
 
-- `/stage` 200, character and background load and the greeting shows. Paths outside like `/stage-assets/../cardinal.db` → 404
-- Talking on the stage → the admin answered with `[emo:02]`, `[emo:05]`, bubbles and expression changed (log shows the text without tags)
-- Work sent to the admin over REST → only in the log, no bubble
-- Server stop and start → asked from the stage, it remembered the previous exchange and answered using the expression list
-- The main UI shows the `스테이지` chip
+- Speaking → event delivery → MCP `reply` → screen and speech request. A message sent first with `router_send` also reaches the screen, the speech request and `event_history`
+- An ordinary worker routed to the `agy` channel, both ways. Messages on an unselected channel show a red dot and stay silent. A channel with no session shows `전달 실패`
+- After a reload each channel's history is back and is not spoken again
+- Drive panel: same width and height as the chat panel, text and image preview, files made by a session appear at once, collapsing at 1440, 900 and 390 px
+- Import from a copy of a real `stage-history.jsonl` (254 lines): 253 events (claude 179, agy 74), 252 replies, 0 on the second run, original unchanged
+
+From earlier versions (voice is unchanged, so these still apply):
+
 - Headless Chromium with a simulated microphone preserved a roughly 0.95 s pause inside one Korean sentence and split two separate utterances. Playback ignored speech and noise. Local stop, delayed paragraphs, replay, mic resumption, push-to-talk and button mode were also exercised. Actual phones and noisy rooms still need hardware testing.
 - Wake word: fed no-name sentence → name alone → no-name request → the first was dropped ("이름을 안 불러서 안 보냄"), the name alone made Arona answer "네, 선생님! 말씀하세요.", the following "지금 몇 시인지 알려줘" was sent without the name and the reply came out as bubbles. 8 s after the reply ended it went back to `💤 대기`. Name matching checked separately on 13 sentences ("아론아 …", "아로나야 …", "헤이 아로나, …", "아 로나 …" accepted; "아니야 …", "아라 …", "Corona …" rejected)
-- Panel and input box by width (fake admin server for `/api/health` and `/ws/stage` + the built page, in Chrome): a wide window (1368 px) starts with the panel open and the input box centred on the narrowed stage; `✕ 대화 닫기` collapses it and the stage and input box fill the screen. A narrow window (500 px) starts collapsed; typing without the panel and pressing `Enter` sent the message, the reply came out as bubbles and the sent text showed above the input box. `☰ 대화` opens the panel over the screen with the input box still at the bottom, and messages sent there land in the list. Widening again opens the panel by itself. Not yet tried on a real phone (touch, on-screen keyboard)
+- Not yet tried on a real phone (touch, on-screen keyboard)

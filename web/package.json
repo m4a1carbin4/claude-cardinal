@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:stage": "node --test tests/stage.browser.mjs",
+    "test:stage-channel": "node --test tests/stage-channel.browser.mjs",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
