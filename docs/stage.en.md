@@ -95,7 +95,7 @@ Also:
 
 ## Voice input
 
-Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemotron 3.5 Streaming 0.6B` (default single-pass streaming), `한국어`, `계속 듣기` (hands-free) and `말끝 자동 조절` (adaptive timing). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
+Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemotron 3.5 Streaming 0.6B` (default single-pass streaming), `한국어`, `계속 듣기` (hands-free) and `말끝 자동 조절` (adaptive timing). For a small download or a slower device choose `TinyASR` (about 41 MB for Korean). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
 
 | Mode | Capture | When the final transcript is ready |
 | --- | --- | --- |
@@ -112,22 +112,46 @@ Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemo
 | Function | Previous Stage | Browser implementation |
 | --- | --- | --- |
 | **Unified real-time + final STT (default)** | Zipformer 72M (partial) + Cohere Nano (final) | [Nemotron 3.5 Streaming 0.6B INT8](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11) (from [nvidia/nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)), about 651 MiB. 560 ms cache-aware FastConformer-RNNT **single-pass** streaming and final confirmation (40+ languages including Korean, English, Japanese, Chinese and auto, with punctuation) |
+| Lightweight STT (optional) | None | [TinyASR](https://github.com/dkaraush/tinyasr) INT4 (GPL-3.0-or-later, [models](https://huggingface.co/TelegramMessenger/TinyASR)). One 31–39 MB pack per language group, about 41 MB in total for Korean. Choose **실시간** (live: text every 0.32 s, then a full-context reread at the end) or **일반** (final only). [Details](#tinyasr) |
 | Alternative STT (optional) | Whisper / Nano / TDT | Whisper base/small/large-v3-turbo, Cohere Transcribe 2.0 Nano INT8 (520 MB), Parakeet TDT 0.6B v3 INT8 (667 MB, European languages only). Non-streaming choices can optionally enable Korean Zipformer 72M (73 MB) or English Parakeet EOU 120M (194 MB) partial captions |
 | Voice activity | Level relative to background noise | [Silero v4](https://github.com/snakers4/silero-vad/tree/v4.0), 1.8 MB, 32 ms frames, speech probability and level |
 | End of turn | Default 0.8 s pause | [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn), 9 MB |
 
-ONNX Runtime Web runs in the PWA via WebAssembly. The default configuration downloads **Nemotron 3.5 Streaming 0.6B (~651 MiB) + Smart Turn (~9 MB)**, plus the bundled Silero VAD (1.8 MB) and shared WASM (~27 MB). On lower-memory devices try Whisper base on CPU.
+ONNX Runtime Web runs in the PWA via WebAssembly. The default configuration downloads **Nemotron 3.5 Streaming 0.6B (~651 MiB) + Smart Turn (~9 MB)**, plus the bundled Silero VAD (1.8 MB) and shared WASM (~27 MB). On lower-memory devices try TinyASR, or Whisper base on CPU.
 
 - AudioWorklet captures 16 kHz mono. Hands-free preserves up to 704 ms before speech, push-to-talk up to 320 ms when the mic is already open. Button mode supports MediaRecorder on browsers without AudioWorklet.
 - Partial results appear live above the input box. The default `Nemotron 3.5 Streaming 0.6B` streams in 560 ms cache-aware chunks and flushes only the remaining tail at end-of-turn so the streamed text is sent directly without a second offline pass. Separate partial models (Zipformer / Parakeet EOU) are only used when selecting a non-streaming model.
 - The base silence setting is 0.4–2 s, default 0.8 s. At 288 ms of silence Smart Turn checks up to the last eight seconds. Incomplete phrases get 600 ms more, and completed phrases may finish at 72% of the base time. Short utterances get extra time. A turn lasts at most 28 seconds. Late predictions for earlier pauses are ignored, and fixed timing remains available if the model fails.
 - With `이름을 부를 때만 보내기` enabled, Stage waits for the name (default `아로나`), hides live captions while waiting, and strips the name before sending. The name alone triggers a local reply. Follow-ups can omit it while the admin is working and for an adjustable eight seconds after playback.
-- Workers process microphone audio and partial text locally. Models download from Hugging Face and may need downloading again after cache eviction. Admin communication and host speech synthesis require a network connection. [Model and library credits](../web/public/speech-notices.txt)
+- Workers process microphone audio and partial text locally. Models download from Hugging Face (TinyASR's WASM from GitHub) and may need downloading again after cache eviction. Admin communication and host speech synthesis require a network connection. [Model and library credits](../web/public/speech-notices.txt)
 - The chat tab shares final model, language, send-on-recognition and CPU settings (`cardinal.asr`). Input mode, timing and wake word are specific to Stage (`cardinal.stage.voice`).
+
+### TinyASR
+
+- **Selecting it**: ⚙ → model `TinyASR`, then `실시간` (live, default) or `일반` (final only), stored as `tinyLive` in `cardinal.stage.voice`. The chat tab's 🎤 always uses final only. Nemotron remains the default model.
+- **Language packs**: the 15 listed languages use 11 packs. Changing language downloads only the missing pack, and one pack is in memory at a time. `자동` (auto) uses tinylid (3.9 MB more) to pick the language from at least 1.5 s of speech, so the first text appears later and a new language downloads its pack at that point. When unsure it keeps the previous language (initially the browser's), so fix the language if you only use one.
+- **Final text**: up to 30 s, the whole utterance is read again with full context. Longer recordings use what the streaming session has already confirmed. If the device falls more than 1.5 s behind, live text stops for that utterance and only the final pass runs. End of turn is still Silero + Smart Turn.
+- **Headers**: the single-threaded WASM build (SIMD, relaxed SIMD where available) needs neither SharedArrayBuffer nor COOP/COEP. The threaded build would require cross-origin isolation for both the web UI and the Stage `iframe`, so it is not used.
+- **License**: code, WASM and models are all GPL-3.0-or-later, so **none of them are in this repository, the build output or the Cardinal server**. The browser of the person who selects it downloads pinned revisions from the official hosts and runs them only if size and SHA-256 match (`web/src/asr/tinyasr-packs.ts`). Do not cache and serve them from the server or add them to an installer: that is redistribution. Before distributing Cardinal, have the licensing reviewed, including this runtime link (the repository does not state a license yet).
+- **Updating**: change the commit, revision, sizes and hashes in `tinyasr-packs.ts` together, and check the C API (`include/tinyasr.h`) for changes.
+
+Compared with Nemotron (2026-12-28, i5-13600KF, headless Chromium, both single-threaded on CPU, four public Korean samples of 2.7–6.6 s):
+
+| | TinyASR (Korean) | Nemotron 3.5 |
+| --- | --- | --- |
+| Download | 40.6 MB | 682 MB (651 MiB) |
+| First load (with download, on this connection) | 3.1 s | 19.8 s |
+| Load from cache | 0.35 s | 1.6 s |
+| First live text (from the start of the audio) | 0.72–0.74 s | 0.90–2.06 s |
+| End of speech → final (live) | 0.34–0.74 s | 0.66–0.95 s |
+| Finished clip in one go | 0.18–0.66 s | 1.9–4.1 s |
+| Transcripts | All four match (one spacing difference) | One wrong word (지하철 → 제아철), three spacing differences |
+
+Four clean read-aloud clips are too few to rank accuracy. Real microphones, noise and phones were not measured.
 
 ### Voice tests
 
-Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay tests. Run `pnpm build`, install Chromium with `pnpm exec playwright-core install chromium` or set `CHROMIUM_PATH`, then run `pnpm run test:stage`. The browser test uses a simulated admin and synthesizer with real capture, Silero and playback. `STAGE_ASR_E2E=1 pnpm run test:stage` also downloads the models and [public Korean samples](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/tree/main/test_wavs) and checks playback boundaries and a mid-sentence pause. Set `STAGE_DIST` for a custom build directory.
+Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay tests. Run `pnpm build`, install Chromium with `pnpm exec playwright-core install chromium` or set `CHROMIUM_PATH`, then run `pnpm run test:stage`. The browser test uses a simulated admin and synthesizer with real capture, Silero and playback. `STAGE_ASR_E2E=1 pnpm run test:stage` also downloads the models and [public Korean samples](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/tree/main/test_wavs) and checks playback boundaries and a mid-sentence pause. Add `STAGE_ASR_MODEL=tinyasr` to run the same checks with TinyASR (default nemotron). Set `STAGE_DIST` for a custom build directory.
 
 ### Channel tests
 

@@ -1,5 +1,5 @@
 // 빌드한 /stage 를 격리해 재생·수음 경계를 검사한다. 실서버·캐릭터 리소스·마이크 없이 실행.
-// STAGE_ASR_E2E=1 일 때만 공개 음성과 실제 모델을 받는다.
+// STAGE_ASR_E2E=1 일 때만 공개 음성과 실제 모델을 받는다. 엔진은 STAGE_ASR_MODEL (nemotron 기본, tinyasr).
 import assert from 'node:assert/strict';
 import { extname, resolve } from 'node:path';
 import { createServer } from 'node:http';
@@ -8,11 +8,12 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 
 const real = process.env.STAGE_ASR_E2E === '1';
+const model = process.env.STAGE_ASR_MODEL || 'nemotron';
 const dist = resolve(process.env.STAGE_DIST || 'dist');
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.html': 'text/html' };
 const sample = 'https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff/test_wavs/';
 
-test('Stage playback, microphone pause, local stop and whole-answer replay', { timeout: real ? 420_000 : 45_000 }, async (t) => {
+async function openStage(t, { real, model }) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     args: ['--autoplay-policy=no-user-gesture-required', '--disable-webgl', '--use-fake-device-for-media-stream'],
@@ -64,19 +65,20 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
     if (!real && /^\/assets\/worker-.*\.js$/.test(path)) {
       // 기본 테스트는 실제 Silero와 마이크를 쓰되 음성 모델 수백 MB는 받지 않는다.
       return route.fulfill({ contentType: 'text/javascript', body:
-        "onmessage=({data})=>{if(data.type==='load')postMessage({type:'ready',model:data.model,cpu:data.cpu,device:'wasm'});else if(data.type==='transcribe'||data.type==='stream-finish')postMessage({type:'result',id:data.id,text:'unexpected',ms:0});}" });
+        "onmessage=({data})=>{if(data.type==='load')postMessage({type:'ready',model:data.model,cpu:data.cpu,device:'wasm',pack:data.model==='tinyasr'?({korean:'ko',japanese:'ja'})[data.language]||'auto':''});else if(data.type==='stream-chunk')postMessage({type:'partial',streamId:data.streamId,text:'실시간 표시'});else if(data.type==='transcribe'||data.type==='stream-finish')postMessage({type:'result',id:data.id,text:'unexpected',ms:0});}" });
     }
     if (path.startsWith('/assets/')) return route.continue();
     return route.fulfill({ status: 404 });
   });
 
-  await page.addInitScript(({ real, sample }) => {
+  await page.addInitScript(({ real, sample, model }) => {
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (name, ...args) {
       if (name.includes('webgl')) throw new Error('Test without character assets');
       return getContext.call(this, name, ...args);
     };
     localStorage.setItem('cardinal.stage.voice', JSON.stringify({ mode: 'vad', smart: real, partial: real }));
+    localStorage.setItem('cardinal.asr', JSON.stringify({ model, language: 'korean' }));
     localStorage.setItem('cardinal.stage.tts', 'host');
     window.sent = [];
     window.WebSocket = class {
@@ -125,7 +127,12 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
     };
     const WorkerClass = window.Worker;
     window.ready = [];
+    window.asked = []; // 음성 인식 워커로 간 요청
     window.Worker = class extends WorkerClass {
+      postMessage(m, ...rest) {
+        if (m?.model) window.asked.push([m.type, m.model, m.language]);
+        super.postMessage(m, ...rest);
+      }
       constructor(...args) {
         super(...args);
         this.addEventListener('message', ({ data }) => {
@@ -133,10 +140,15 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
         });
       }
     };
-  }, { real, sample });
+  }, { real, sample, model });
 
   await page.goto(origin + '/stage');
   await page.waitForFunction(() => window.emit && window.tts?.enabled && window.stage?.agent);
+  return { page, errors, external, generated };
+}
+
+test('Stage playback, microphone pause, local stop and whole-answer replay', { timeout: real ? 420_000 : 45_000 }, async (t) => {
+  const { page, errors, external, generated } = await openStage(t, { real, model });
   const mic = page.locator('.mic-btn');
   const stop = page.locator('#stop-playback');
   const replay = page.locator('#replay-last');
@@ -144,8 +156,8 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
     const settings = page.getByTitle('음성 입력 설정');
     await settings.click();
     await page.getByText('미리 받기', { exact: true }).click();
-    await page.waitForFunction((real) => document.querySelector('.mic .badge.ok') && ready.includes('nemotron')
-      && (!real || ready.includes('turn')), real, { timeout: real ? 300_000 : 12_000 });
+    await page.waitForFunction(({ real, model }) => document.querySelector('.mic .badge.ok') && ready.includes(model)
+      && (!real || ready.includes('turn')), { real, model }, { timeout: real ? 300_000 : 12_000 });
     assert.equal(await page.evaluate(() => !!window.track), false);
     await settings.click();
   };
@@ -222,4 +234,63 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
   }
   assert.deepEqual(errors, []);
   assert.ok(real ? external.every(({ method }) => method === 'GET') : !external.length);
+});
+
+test('switching between Nemotron and TinyASR, live and final-only, and language packs', { timeout: 45_000 }, async (t) => {
+  const { page, errors, external } = await openStage(t, { real: false, model: 'nemotron' });
+  const asked = () => page.evaluate(() => asked.splice(0));
+  const settings = page.getByTitle('음성 입력 설정');
+  const model = page.locator('.mic-settings select').first();
+  const language = page.locator('.mic-settings select').nth(1);
+  const live = page.getByRole('radio', { name: '실시간', exact: true });
+  const final = page.getByRole('radio', { name: '일반', exact: true });
+  const get = page.getByText('미리 받기', { exact: true });
+  const ok = page.locator('.mic .badge.ok');
+  const mic = page.locator('.mic-btn');
+  // 버튼 녹음 한 번: 가짜 마이크로 0.8초
+  const record = async (check) => {
+    await mic.click();
+    await page.locator('.mic-btn.recording').waitFor();
+    await check?.();
+    await page.waitForTimeout(800);
+    await mic.click();
+    await page.waitForFunction(() => asked.some(([type]) => type === 'transcribe' || type === 'stream-finish'));
+    return (await asked()).map((m) => m.join(' ')).filter((m) => !m.startsWith('load'));
+  };
+
+  await settings.click();
+  await page.getByRole('radio', { name: '버튼', exact: true }).click();
+  assert.equal(await live.count(), 0);
+  await get.click();
+  await ok.waitFor();
+  assert.deepEqual(await asked(), [['load', 'nemotron', 'korean']]);
+
+  await model.selectOption('tinyasr');
+  assert.equal(await ok.count(), 0);
+  assert.match(await page.locator('.mic-settings').textContent(), /GPL-3\.0.*공식 배포처.*약 41MB/s);
+  assert.equal(await live.getAttribute('aria-checked'), 'true');
+  await get.click();
+  await ok.waitFor();
+  await language.selectOption('japanese'); // 다른 언어팩은 아직 준비 안 됨
+  assert.equal(await ok.count(), 0);
+  await language.selectOption('korean');
+  await ok.waitFor();
+  assert.deepEqual(await asked(), [['load', 'tinyasr', 'korean']]);
+
+  const partial = page.locator('.mic-partial');
+  assert.deepEqual(await record(() => partial.waitFor()), ['stream-start tinyasr korean', 'stream-finish tinyasr korean']);
+  await final.click();
+  assert.deepEqual(await record(), ['transcribe tinyasr korean']);
+  assert.equal(await partial.count(), 0);
+  if (process.env.SHOTS) await page.screenshot({ path: resolve(process.env.SHOTS, 'tinyasr-settings.png') });
+
+  await model.selectOption('nemotron');
+  assert.equal(await live.count(), 0);
+  await get.click();
+  await ok.waitFor();
+  assert.deepEqual(await record(), ['stream-start nemotron korean', 'stream-finish nemotron korean']);
+  await model.selectOption('tinyasr');
+  assert.equal(await final.getAttribute('aria-checked'), 'true'); // 고른 방식을 기억
+  assert.deepEqual(errors, []);
+  assert.deepEqual(external, []);
 });

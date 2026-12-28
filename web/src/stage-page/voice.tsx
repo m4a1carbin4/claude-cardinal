@@ -32,6 +32,7 @@ interface VoiceSettings {
   mode: Mode;
   partial: boolean;
   tdtPartial: boolean;
+  tinyLive: boolean; // TinyASR: 말하는 중에도 표시 (끄면 말끝에 한 번만)
   smart: boolean;
   endMs: number;
   sensitivity: number;
@@ -41,7 +42,7 @@ interface VoiceSettings {
 }
 
 const KEY = 'cardinal.stage.voice';
-const DEFAULTS: VoiceSettings = { mode: 'click', partial: true, tdtPartial: false, smart: true, endMs: 800, sensitivity: 0.5, wake: false, wakeWord: '아로나', followS: 8 };
+const DEFAULTS: VoiceSettings = { mode: 'click', partial: true, tdtPartial: false, tinyLive: true, smart: true, endMs: 800, sensitivity: 0.5, wake: false, wakeWord: '아로나', followS: 8 };
 const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: 'click', label: '버튼', hint: '🎤 를 누르면 녹음, 다시 누르면 끝' },
   { id: 'ptt', label: '누르는 동안', hint: '🎤 나 Space 를 누르고 있는 동안만 듣고, 떼면 바로 보냄' },
@@ -51,6 +52,8 @@ const PTT_IDLE_CLOSE_MS = 60_000; // 누르는 동안: 이만큼 안 쓰면 마�
 
 // 단일 스트리밍 모델(Nemotron)은 별도 실시간 워커 모델(Zipformer/Parakeet EOU)을 띄우지 않는다.
 const isSinglePass = (settings: AsrSettings) => Boolean(modelOf(settings.model).streaming);
+// 그중 TinyASR 은 실시간 표시 없이 말끝에 한 번만 인식하는 '일반' 도 고를 수 있다.
+const isLive = (settings: AsrSettings, vs: VoiceSettings) => isSinglePass(settings) && (!modelOf(settings.model).liveOptional || vs.tinyLive);
 // TDT 가 최종 언어를 자동 감지해도 영어 실시간 받아쓰기는 따로 켤 수 있다.
 const liveLanguage = (settings: AsrSettings) => isSinglePass(settings) ? undefined : settings.model === 'tdt' ? 'en' : streamFor(settings.language);
 const partialKey = (settings: AsrSettings) => settings.model === 'tdt' ? 'tdtPartial' : 'partial';
@@ -393,9 +396,10 @@ export function StageVoice({
             signal, ctx: audioContext(),
             vad: automatic ? { endMs: config.endMs, sensitivity: config.sensitivity } : undefined,
             prepareLive,
-            directStream: isSinglePass(settings)
+            directStream: isLive(settings, config)
               ? {
-                  isReady: () => isAsrReady(settings.model, settings.cpuOnly),
+                  isReady: () => isAsrReady(settings.model, settings.language, settings.cpuOnly),
+                  chunkFrames: settings.model === 'tinyasr' ? 10 : undefined, // 320ms
                   start: (onPartial) => openAsrStream(settings.model, settings.language, settings.cpuOnly, onPartial),
                 }
               : undefined,
@@ -406,7 +410,7 @@ export function StageVoice({
           l.setPaused(playback.paused);
         }
       }
-      preloadAsr(settings.model, settings.cpuOnly);
+      preloadAsr(settings.model, settings.language, settings.cpuOnly);
       if (automatic) return;
       setOpening(false);
       listener.current?.begin();
@@ -456,7 +460,7 @@ export function StageVoice({
       window.removeEventListener('pagehide', cancel);
       cancel();
     };
-  }, [cancel, vs.mode, vs.partial, vs.tdtPartial, vs.smart, asrSettings.language, asrSettings.model]);
+  }, [cancel, vs.mode, vs.partial, vs.tdtPartial, vs.tinyLive, vs.smart, asrSettings.language, asrSettings.model]);
 
   // 키: 누르는 동안 = Space, 계속 듣기 = M (입력창에 쓰는 중엔 안 받음)
   useEffect(() => {
@@ -483,7 +487,8 @@ export function StageVoice({
   }, [vs.mode, pttDown, pttUp, toggleListen]);
 
   const supported = listenSupported() || (vs.mode === 'click' && micSupported());
-  const singlePass = isSinglePass(asrSettings);
+  const singlePass = isLive(asrSettings, vs);
+  const liveOptional = modelOf(asrSettings.model).liveOptional;
   const stream = listenSupported() ? liveLanguage(asrSettings) : undefined;
   const busy = opening || recording || listening || pending > 0;
   const { models } = liveModels(vs, asrSettings);
@@ -537,7 +542,23 @@ export function StageVoice({
               ))}
             </div>
             <div className="small muted">{MODES.find((m) => m.id === vs.mode)?.hint}</div>
-            {singlePass ? (
+            {liveOptional ? (
+              <>
+                <div className="voice-modes" role="radiogroup" aria-label="받아쓰기 방식">
+                  {([[true, '실시간'], [false, '일반']] as const).map(([on, name]) => (
+                    <button key={name} type="button" role="radio" aria-checked={vs.tinyLive === on} className={vs.tinyLive === on ? 'on' : ''}
+                      disabled={busy} onClick={() => updateVoice({ tinyLive: on })}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <div className="small muted">
+                  {vs.tinyLive
+                    ? '말하는 중 0.32초 단위로 표시하고, 말이 끝나면 전체 문맥으로 다시 읽어 확정합니다.'
+                    : '말이 끝난 뒤 전체를 한 번에 인식합니다. 말하는 동안 CPU를 쓰지 않습니다.'}
+                </div>
+              </>
+            ) : singlePass ? (
               <div className="small muted">단일 모델 실시간 스트리밍 · 말하는 중 0.56초 단위로 표시하고 말끝에 그대로 확정합니다.</div>
             ) : stream ? (
               <label className="check">
@@ -545,7 +566,7 @@ export function StageVoice({
                 실시간 받아쓰기 · {MODEL_NAME[stream]} ({MODEL_MB[stream]}MB)
               </label>
             ) : (
-              <div className="small muted">실시간 받아쓰기는 Nemotron 또는 한국어/영어 보조 모델에서 사용할 수 있습니다.</div>
+              <div className="small muted">실시간 받아쓰기는 Nemotron·TinyASR 또는 한국어/영어 보조 모델에서 사용할 수 있습니다.</div>
             )}
             {vs.mode === 'vad' && (
               <>

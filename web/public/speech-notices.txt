@@ -86,6 +86,18 @@ https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b
 560ms INT8 ONNX export via sherpa-onnx (csukuangfj2) · NVIDIA Open Model License
 https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11
 
+TinyASR · GNU General Public License v3.0 or later (code, WebAssembly and models)
+Source code: https://github.com/dkaraush/tinyasr
+Models: https://huggingface.co/TelegramMessenger/TinyASR
+License: https://github.com/dkaraush/tinyasr/blob/39021c5372df3d311c9968583c60331e03ab097b/LICENSE
+Not part of this app: no TinyASR code, WebAssembly or model is included in or
+served by Cardinal. When a user selects it, the browser downloads the official
+files directly from the hosts above (commit 39021c5372df3d311c9968583c60331e03ab097b,
+model revision 7a22af6ecb5b28aab96afb92be6b528b079a4d7d) and checks their SHA-256.
+Trained primarily on YODAS v3 (ESPnet) · CC BY 3.0
+https://huggingface.co/datasets/espnet/yodas3
+Includes Silero VAD · MIT
+
 Cohere Labs · Cohere Transcribe 2.0 Nano
 https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
 INT8 ONNX export by investguy · Apache-2.0

@@ -14,6 +14,7 @@ const DIRECT_CHUNK_FRAMES = 18;
 
 export interface DirectStreamFactory {
   isReady: () => boolean;
+  chunkFrames?: number; // 한 번에 넘길 32ms 프레임 수 (모델의 스트리밍 단위)
   start: (onPartial: (text: string) => void) => AsrStream;
 }
 
@@ -179,9 +180,10 @@ export class VoiceListener {
       });
     }
     if (!this.activeStream) return;
-    while (this.frames.length >= this.streamSent + DIRECT_CHUNK_FRAMES) {
-      const chunk = concat(this.frames.slice(this.streamSent, this.streamSent + DIRECT_CHUNK_FRAMES));
-      this.streamSent += DIRECT_CHUNK_FRAMES;
+    const size = this.directStream.chunkFrames ?? DIRECT_CHUNK_FRAMES;
+    while (this.frames.length >= this.streamSent + size) {
+      const chunk = concat(this.frames.slice(this.streamSent, this.streamSent + size));
+      this.streamSent += size;
       this.activeStream.push(chunk);
     }
   }

@@ -86,6 +86,22 @@ async function fetchInto(url: string, bytes: Uint8Array, offset: number, progres
   }
 }
 
+// 저장소 밖에서 받아 실행하는 코드·모델은 고정된 해시와 같아야만 쓴다. 다르면 저장본을 지워 다음에 새로 받는다.
+export async function downloadVerified(
+  file: { url: string; size: number; sha256: string },
+  progress: (bytes: number) => void,
+  onTemporary?: () => void,
+) {
+  if (!globalThis.crypto?.subtle) throw new Error('파일 검증은 https 또는 localhost 에서만 할 수 있음');
+  const bytes = await download(file.url, file.size, progress, onTemporary);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  if (Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('') === file.sha256) return bytes;
+  const cache = await storage();
+  await cache?.delete(file.url).catch(() => {});
+  for (let offset = 0; offset < file.size; offset += PART) await cache?.delete(partKey(file.url, offset)).catch(() => {});
+  throw new Error('받은 파일이 공식 배포본과 다름 (SHA-256) · 다시 시도하세요.');
+}
+
 export async function download(url: string, size: number, progress: (bytes: number) => void, onTemporary?: () => void) {
   const cache = await storage();
   const whole = cache && await cached(cache, url, size);

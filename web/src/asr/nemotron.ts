@@ -24,6 +24,7 @@ const MAX_SYM_PER_STEP = 10;
 export interface StreamingSession {
   push(audio: Float32Array): Promise<string | null>;
   finish(tail?: Float32Array): Promise<string>;
+  dispose?(): void; // 끝내지 않고 버릴 때
 }
 
 export async function loadNemotron(progress: Progress) {

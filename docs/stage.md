@@ -98,7 +98,7 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 
 ## 음성 입력
 
-`/stage`에서 ⚙를 열고 **언어**와 **듣는 방식**을 고른다. 한국어 대화는 `Nemotron 3.5 Streaming 0.6B`(기본, 단일 패스 실시간 스트리밍), `한국어`, `계속 듣기`, `말끝 자동 조절`을 권장한다. `미리 받기`로 선택한 모델을 먼저 준비할 수 있다. 마이크 권한은 녹음을 시작할 때 요청한다. HTTPS 또는 localhost가 필요하다.
+`/stage`에서 ⚙를 열고 **언어**와 **듣는 방식**을 고른다. 한국어 대화는 `Nemotron 3.5 Streaming 0.6B`(기본, 단일 패스 실시간 스트리밍), `한국어`, `계속 듣기`, `말끝 자동 조절`을 권장한다. 내려받는 양이나 느린 기기가 걱정되면 `TinyASR`(한국어 약 41MB)을 고른다. `미리 받기`로 선택한 모델을 먼저 준비할 수 있다. 마이크 권한은 녹음을 시작할 때 요청한다. HTTPS 또는 localhost가 필요하다.
 
 | 방식 | 녹음 | 확정한 뒤 |
 | --- | --- | --- |
@@ -115,22 +115,46 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 | 기능 | 이전 스테이지 | 브라우저에서 쓰는 구성 |
 | --- | --- | --- |
 | **실시간 · 확정 통합 전사 (기본)** | Zipformer 72M(실시간) + Cohere Nano(최종) 2단 | [Nemotron 3.5 Streaming 0.6B INT8](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11) (원본 [nvidia/nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)) 약 651 MiB. 560ms 캐시 인식 FastConformer-RNNT로 **단일 패스** 실시간 표시·말끝 즉시 확정(한국어·영어·일본어·중국어·자동 등 40+개 언어, 문장부호 포함) |
+| 가벼운 전사 (선택) | 없음 | [TinyASR](https://github.com/dkaraush/tinyasr) INT4 (GPL-3.0-or-later, [모델](https://huggingface.co/TelegramMessenger/TinyASR)). 언어팩 하나에 31~39MB, 한국어 합계 약 41MB. **실시간**(0.32초 단위 표시 + 말끝에 전체 문맥으로 다시 읽어 확정)과 **일반**(말끝에 한 번만) 중 선택. [아래](#tinyasr) |
 | 대체 전사 (선택) | Whisper / Nano / TDT | Whisper base/small/large-v3-turbo, Cohere Transcribe 2.0 Nano INT8(520MB), Parakeet TDT 0.6B v3 INT8(667MB, 유럽어 전용). 비스트리밍 모델 선택 시 한국어 Zipformer 72M(73MB) / 영어 Parakeet EOU 120M(194MB) 보조 받아쓰기 선택 가능 |
 | 말소리·무음 | 음량과 배경 소음의 차이 | [Silero VAD v4](https://github.com/snakers4/silero-vad/tree/v4.0) 약 1.8MB, 32ms 프레임별 음성 확률과 음량을 함께 확인 |
 | 말끝 | 기본 0.8초 대기 | [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) 약 9MB로 쉼마다 대기 시간 조절 |
 
-PWA 안에서 ONNX Runtime Web과 WebAssembly를 쓰므로 APK 설치가 필요 없다. 기본 구성은 **Nemotron 3.5 Streaming 0.6B(약 651 MiB) + Smart Turn(약 9MB)**이며 앱 번들의 Silero VAD(1.8MB)와 공통 WASM(약 27MB)이 별도다. 기기 메모리가 부족하면 Whisper base를 CPU로 선택할 수 있다.
+PWA 안에서 ONNX Runtime Web과 WebAssembly를 쓰므로 APK 설치가 필요 없다. 기본 구성은 **Nemotron 3.5 Streaming 0.6B(약 651 MiB) + Smart Turn(약 9MB)**이며 앱 번들의 Silero VAD(1.8MB)와 공통 WASM(약 27MB)이 별도다. 기기 메모리가 부족하면 TinyASR이나 Whisper base(CPU)를 선택할 수 있다.
 
 - 수음은 AudioWorklet에서 16kHz 모노로 변환한다. 계속 듣기는 발화 앞 최대 704ms, 누르는 동안은 이미 열린 마이크에서 최대 320ms를 포함한다. AudioWorklet이 없는 브라우저는 버튼 모드에서 MediaRecorder로 녹음한다.
 - 부분 결과는 입력창 위에 실시간 표시한다. 기본 모델 `Nemotron 3.5 Streaming 0.6B`는 560ms 단위로 캐시를 이어 가며 실시간으로 전사하고, 말끝이 확정되면 남은 꼬리만 플러시해 같은 모델 결과를 그대로 확정 전송한다(별도 재전사 없음). 비스트리밍 모델(Whisper/Nano/TDT)을 고른 경우에만 기존 보조 받아쓰기(Zipformer/Parakeet EOU)를 따로 켤 수 있다. 자동 전송을 끈 버튼 모드도 직접 보내기 전까지 입력창에만 남는다.
 - 말끝은 기본 0.8초, 조절 범위는 0.4~2초다. 0.288초 쉬면 최근 최대 8초를 판정한다. 이어 말할 가능성이 높으면 0.6초 더 기다리고 끝날 가능성이 높으면 기본 시간의 72%까지 줄인다. 짧은 말에는 여유를 두고 한 마디는 최대 28초다. 예측이 늦거나 실패하면 기본 규칙을 쓰고 다시 말하기 시작한 뒤 도착한 이전 판정은 버린다.
 - `이름을 부를 때만 보내기`를 켜면 호출어(기본 `아로나`)를 확인한 뒤 떼고 보낸다. 대기 중에는 부분 결과를 숨긴다. 이름만 부르면 스테이지가 직접 응답한다. 답변을 기다리는 동안과 재생 후 기본 8초 동안 이름 없이 이어 말할 수 있다.
-- 음성 인식은 브라우저 워커에서 처리한다. 마이크 원본과 부분 결과는 서버로 보내지 않는다. 외부 모델은 처음에 Hugging Face에서 받고 브라우저 캐시에 저장한다. 저장 공간이 부족하거나 캐시가 삭제되면 다시 받을 수 있다. 세션 통신과 아래의 호스트 음성 합성에는 네트워크가 필요하다. [모델·라이브러리 출처](../web/public/speech-notices.txt)
+- 음성 인식은 브라우저 워커에서 처리한다. 마이크 원본과 부분 결과는 서버로 보내지 않는다. 외부 모델은 처음에 Hugging Face에서(TinyASR 의 WASM 은 GitHub 에서) 받고 브라우저 캐시에 저장한다. 저장 공간이 부족하거나 캐시가 삭제되면 다시 받을 수 있다. 세션 통신과 아래의 호스트 음성 합성에는 네트워크가 필요하다. [모델·라이브러리 출처](../web/public/speech-notices.txt)
 - 모델·언어·자동 전송·CPU 선택은 대화 탭과 공유한다(`cardinal.asr`). 듣는 방식·말끝·호출어는 이 브라우저의 스테이지 설정(`cardinal.stage.voice`)이다.
+
+### TinyASR
+
+- **고르기**: ⚙ → 모델 `TinyASR`. 바로 위에 `실시간` / `일반`이 나온다(기본 실시간, `cardinal.stage.voice` 의 `tinyLive`). 대화 탭의 🎤 는 늘 일반 방식이다. 기본 모델은 그대로 Nemotron 이다.
+- **언어팩**: 목록의 15개 언어를 11개 팩으로 처리한다. 언어를 바꾸면 그 팩만 더 받고, 메모리에는 하나만 둔다. `자동`은 tinylid(3.9MB 추가)가 말소리로 언어를 고른다. 1.5초 이상 듣고 정하므로 첫 표시가 늦고, 처음 듣는 언어면 그때 팩을 받는다. 확신이 낮으면 직전 언어(처음엔 브라우저 언어)를 쓰므로 한국어만 쓴다면 `한국어`로 고정하는 편이 낫다.
+- **확정**: 30초 이하는 세션을 버리고 전체 음성을 다시 읽는다. 더 긴 녹음은 스트리밍 세션이 이미 확정한 결과를 쓴다. 기기가 1.5초 넘게 밀리면 그 마디는 실시간 표시를 멈추고 끝에서만 인식한다. 말끝 판정은 다른 모델과 같은 Silero + Smart Turn 이다.
+- **헤더**: 단일 스레드 WASM(SIMD, 가능하면 relaxed SIMD)이라 SharedArrayBuffer 와 COOP/COEP 헤더가 필요 없다. 스레드판은 웹 UI 와 스테이지 `iframe` 양쪽을 cross-origin isolation 으로 바꿔야 해서 쓰지 않는다.
+- **라이선스**: 코드·WASM·모델 모두 GPL-3.0-or-later 다. 그래서 **저장소·빌드 결과·카디널 서버 어디에도 넣지 않는다**. 고른 사람의 브라우저가 공식 배포처에서 고정된 리비전을 직접 받고, 크기와 SHA-256 이 맞을 때만 실행한다(`web/src/asr/tinyasr-packs.ts`). 서버가 캐시해 내려주거나 설치본에 넣으면 재배포가 되니 하지 말 것. 카디널을 외부에 배포하려면 런타임 연결까지 포함해 라이선스를 따로 검토해야 한다(이 저장소에는 아직 라이선스 표시가 없음).
+- **올리기**: `tinyasr-packs.ts` 의 커밋·리비전·크기·해시를 함께 바꾼다. C API(`include/tinyasr.h`)가 바뀌었는지도 본다.
+
+Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 단일 스레드, 공개 한국어 샘플 4개 2.7~6.6초):
+
+| | TinyASR (한국어) | Nemotron 3.5 |
+| --- | --- | --- |
+| 내려받기 | 40.6MB | 682MB (651MiB) |
+| 처음 준비 (받기 포함, 이 회선) | 3.1초 | 19.8초 |
+| 다시 준비 (캐시) | 0.35초 | 1.6초 |
+| 첫 실시간 표시 (말소리 시작부터) | 0.72~0.74초 | 0.90~2.06초 |
+| 말끝 → 확정 (실시간) | 0.34~0.74초 | 0.66~0.95초 |
+| 끝난 녹음 한 번에 (일반) | 0.18~0.66초 | 1.9~4.1초 |
+| 결과 | 4개 모두 정답과 같음 (띄어쓰기 1곳 차이) | 1개에서 단어 오류(지하철 → 제아철), 띄어쓰기 3곳 차이 |
+
+깨끗한 낭독 4개뿐이라 정확도의 우열을 말할 만한 표본은 아니다. 실제 마이크·소음·휴대폰에서는 재지 않았다.
 
 ### 음성 회귀 테스트
 
-`web`에서 `pnpm test`로 말끝·잔향 경계·리샘플링·답변 기록을 검사한다. `pnpm build` 후 `pnpm exec playwright-core install chromium`으로 브라우저를 준비하거나 `CHROMIUM_PATH`를 지정하고 `pnpm run test:stage`를 실행한다. 기본 테스트는 서버와 음성 합성을 모의하고 실제 AudioWorklet·Silero·재생기를 사용한다. `STAGE_ASR_E2E=1 pnpm run test:stage`는 [공개 한국어 음성](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/tree/main/test_wavs)과 실제 모델도 내려받아 재생 전후와 문장 중간의 긴 쉼을 검사한다. 별도 빌드 경로는 `STAGE_DIST`로 지정한다.
+`web`에서 `pnpm test`로 말끝·잔향 경계·리샘플링·답변 기록을 검사한다. `pnpm build` 후 `pnpm exec playwright-core install chromium`으로 브라우저를 준비하거나 `CHROMIUM_PATH`를 지정하고 `pnpm run test:stage`를 실행한다. 기본 테스트는 서버와 음성 합성을 모의하고 실제 AudioWorklet·Silero·재생기를 사용한다. `STAGE_ASR_E2E=1 pnpm run test:stage`는 [공개 한국어 음성](https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/tree/main/test_wavs)과 실제 모델도 내려받아 재생 전후와 문장 중간의 긴 쉼을 검사한다. `STAGE_ASR_MODEL=tinyasr` 을 더하면 같은 검사를 TinyASR 로 한다(기본 nemotron). 별도 빌드 경로는 `STAGE_DIST`로 지정한다.
 
 ### 채널 테스트
 
@@ -285,7 +309,7 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 | `web/src/stage-page/wake.ts` | 호출어: 이름으로 시작하는지 (자모로 풀어 비슷한 것까지) |
 | `web/src/stage-page/tts/` | 목소리: `backend.ts` 엔진 둘(기기·호스트)·스트리밍 생성·wav/npy/slerp, `player.ts` 빈틈 없는 PCM 재생(입 모양), `manager.ts` 엔진 고르기·대사 생성 큐·끊기, `voices.ts` 목소리 저장소·엔진별 화자 필드, `panel.tsx` 패널 줄, `designer.tsx` 목소리 디자인 창 |
 | `server/cardinal_server/stage_tts.py` | 호스트 TTS 프록시(스트리밍 그대로), zonos3-server 띄우기·끄기, 목소리 저장소 |
-| `web/src/asr/` | `listen.ts` 수음·재생 중 대기, `endpoint.ts` 말끝 판정, `vad.worker.ts` 음성 감지, `live.worker.ts` 실시간 받아쓰기·Smart Turn, `worker.ts` 최종 전사 |
+| `web/src/asr/` | `listen.ts` 수음·재생 중 대기, `endpoint.ts` 말끝 판정, `vad.worker.ts` 음성 감지, `live.worker.ts` 실시간 받아쓰기·Smart Turn, `worker.ts` 최종 전사, `tinyasr.ts`·`tinyasr-packs.ts` TinyASR 연결부와 받을 파일 목록 |
 | `web/src/stage/` | BA-REA 캐릭터 스테이지 모듈 (`src/` 그대로 + `panelToggle.ts`). 고칠 땐 BA-REA 쪽과 맞출 것 |
 | `web/vite.config.ts` | `stage.html` 빌드 입력, 개발 서버 `/stage-assets`·`/stage-tts` 프록시 |
 | `server/cardinal_server/channel/stage_adapter.py` | 스테이지 채널 어댑터: 보내기, 첨부, 연결 상태, 화면에 줄 기록 |

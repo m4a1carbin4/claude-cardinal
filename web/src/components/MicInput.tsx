@@ -3,6 +3,7 @@ import {
   type AsrSettings,
   type AsrStatus,
   type Recording,
+  isAsrReady,
   loadAsrSettings,
   micSupported,
   preloadAsr,
@@ -11,7 +12,7 @@ import {
   subscribeAsr,
   transcribe,
 } from '../asr/client';
-import { ASR_LANGUAGES, ASR_MODELS, type AsrDevice, modelOf, NANO_LANGUAGE } from '../asr/models';
+import { ASR_LANGUAGES, ASR_MODELS, type AsrDevice, downloadMB, modelOf, NANO_LANGUAGE } from '../asr/models';
 
 const MAX_RECORD_S = 300; // 5분 넘으면 알아서 멈춤
 const DEVICE_LABEL: Record<AsrDevice, string> = { 'webgpu-f16': 'WebGPU (f16)', webgpu: 'WebGPU', wasm: 'WASM (CPU, 느림)' };
@@ -54,7 +55,7 @@ export function MicInput({ onText, disabled }: { onText: (text: string, autoSend
       return;
     }
     // 녹음하는 동안 모델을 받아 둠 (처음 한 번만 오래 걸림)
-    preloadAsr(settings.model);
+    preloadAsr(settings.model, settings.language);
     setPhase('recording');
     setSeconds(0);
     const t0 = Date.now();
@@ -173,10 +174,11 @@ export function AsrOptions({
   const m = modelOf(settings.model);
   // CPU 로만이면 WASM 모델 (장치 확인 결과와 상관없이)
   const nano = settings.model === 'nano';
-  const autoClean = nano || settings.model === 'nemotron';
+  const tiny = settings.model === 'tinyasr';
+  const autoClean = nano || tiny || settings.model === 'nemotron';
   const device = !m.dtype || settings.cpuOnly ? 'wasm' : asr.device;
-  const size = device ? m.size[device] : m.size['webgpu-f16'];
-  const ready = asr.ready === settings.model && (!m.dtype || asr.cpu === settings.cpuOnly) && (!extraModels || extraModels.ready);
+  const size = downloadMB(settings.model, device ?? 'webgpu-f16', settings.language);
+  const ready = isAsrReady(settings.model, settings.language, settings.cpuOnly, asr) && (!extraModels || extraModels.ready);
   const progress = loading?.progress ?? extraModels?.progress;
   return (
     <>
@@ -207,6 +209,12 @@ export function AsrOptions({
           </select>
         </label>
       )}
+      {tiny && (
+        <div className="small muted">
+          언어마다 언어팩을 따로 받습니다{settings.language ? '' : ' · 자동은 말소리로 언어를 고른 뒤 그 언어팩을 받음'}.{' '}
+          <a href="https://github.com/dkaraush/tinyasr" target="_blank" rel="noreferrer">TinyASR</a> (GPL-3.0-or-later)은 카디널에 들어 있지 않으며 공식 배포처에서 이 브라우저로 직접 받습니다.
+        </div>
+      )}
       {autoSendLabel && (
         <label className="check">
           <input type="checkbox" checked={settings.autoSend} onChange={(e) => update({ autoSend: e.target.checked })} /> {autoSendLabel}
@@ -221,7 +229,7 @@ export function AsrOptions({
             const cpuOnly = e.target.checked;
             update({ cpuOnly });
             // 이미 불러온 모델이 있으면 바로 새 방식으로 다시 불러옴 (이전 것은 워커가 버림)
-            if (asr.ready || asr.loading) preloadAsr(settings.model, cpuOnly);
+            if (asr.ready || asr.loading) preloadAsr(settings.model, settings.language, cpuOnly);
           }}
         />{' '}
         CPU 로만 (WebGPU 안 씀)
@@ -236,7 +244,7 @@ export function AsrOptions({
           <span className="badge info">준비 중 {Math.round(progress)}%</span>
         ) : (
           <button type="button" className="ghost small" disabled={busy} onClick={() => {
-            preloadAsr(settings.model, settings.cpuOnly);
+            preloadAsr(settings.model, settings.language, settings.cpuOnly);
             extraModels?.prepare();
           }}>
             미리 받기

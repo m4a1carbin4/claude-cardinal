@@ -1,7 +1,8 @@
 // 브라우저 안 음성 인식 모델 목록. 워커와 화면이 같이 씀
 import type { DataType } from '@huggingface/transformers';
+import { tinyDownloadMB, tinyPackOf } from './tinyasr-packs.ts';
 
-export type AsrModelKey = 'nemotron' | 'base' | 'small' | 'turbo' | 'nano' | 'tdt';
+export type AsrModelKey = 'nemotron' | 'tinyasr' | 'base' | 'small' | 'turbo' | 'nano' | 'tdt';
 export type AsrDevice = 'webgpu-f16' | 'webgpu' | 'wasm';
 
 type Dtype = DataType | Record<string, DataType>;
@@ -15,6 +16,8 @@ export interface AsrModel {
   size: Record<AsrDevice, number>;
   // true 면 단일 모델이 실시간 스트리밍과 최종 확정을 한 번에 처리한다.
   streaming?: boolean;
+  // 실시간 표시를 끄고 말끝에 한 번만 인식할 수도 있다.
+  liveOptional?: boolean;
 }
 
 export const ASR_MODELS: AsrModel[] = [
@@ -24,6 +27,14 @@ export const ASR_MODELS: AsrModel[] = [
     label: 'Nemotron 3.5 Streaming 0.6B · 실시간 단일 패스',
     size: { 'webgpu-f16': 651, webgpu: 651, wasm: 651 },
     streaming: true,
+  },
+  {
+    key: 'tinyasr',
+    id: 'TelegramMessenger/TinyASR',
+    label: 'TinyASR · 언어팩 약 40MB · 실시간/일반',
+    size: { 'webgpu-f16': 41, webgpu: 41, wasm: 41 },
+    streaming: true,
+    liveOptional: true,
   },
   {
     key: 'base',
@@ -85,6 +96,12 @@ export function defaultAsrLanguage(): string {
   return Object.keys(NANO_LANGUAGE).find((key) => NANO_LANGUAGE[key] === code) ?? 'english';
 }
 
+// 모델 하나가 언어마다 다른 파일을 쓰면 그 이름, 아니면 빈 값. 언어를 바꿨을 때 다시 준비해야 하는지 가린다
+export const packOf = (key: AsrModelKey, language: string): string => (key === 'tinyasr' ? tinyPackOf(language) : '');
+
+export const downloadMB = (key: AsrModelKey, device: AsrDevice, language: string): number =>
+  key === 'tinyasr' ? tinyDownloadMB(language, navigator.language || 'ko') : modelOf(key).size[device];
+
 export const modelOf = (key: AsrModelKey) => ASR_MODELS.find((m) => m.key === key) ?? ASR_MODELS[0];
 
 // Whisper 언어. transformers.js 는 영어 이름으로 받음.
@@ -110,7 +127,7 @@ export const ASR_LANGUAGES: { id: string; label: string }[] = [
 
 // 워커 ↔ 화면 메시지
 export type ToWorker =
-  | { type: 'load'; model: AsrModelKey; cpu: boolean }
+  | { type: 'load'; model: AsrModelKey; cpu: boolean; language: string }
   | { type: 'transcribe'; id: number; model: AsrModelKey; audio: Float32Array; language: string; cpu: boolean }
   | { type: 'stream-start'; streamId: number; model: AsrModelKey; language: string; cpu: boolean }
   | { type: 'stream-chunk'; streamId: number; audio: Float32Array }
@@ -120,7 +137,7 @@ export type ToWorker =
 export type FromWorker =
   | { type: 'device'; device: AsrDevice }
   | { type: 'progress'; model: AsrModelKey; progress: number; loaded: number; total: number }
-  | { type: 'ready'; model: AsrModelKey; device: AsrDevice; cpu: boolean; temporary?: boolean }
+  | { type: 'ready'; model: AsrModelKey; device: AsrDevice; cpu: boolean; pack: string; temporary?: boolean }
   | { type: 'partial'; streamId: number; text: string }
   | { type: 'result'; id: number; text: string; ms: number }
   | { type: 'error'; id?: number; message: string };

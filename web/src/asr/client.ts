@@ -1,11 +1,12 @@
 // 음성 입력: 마이크 녹음 + 단일/최종 전사. 워커는 페이지에 하나만 두고 세션 화면들이 같이 씀
-import { type AsrDevice, type AsrModelKey, type FromWorker, defaultAsrLanguage, modelOf } from './models';
+import { type AsrDevice, type AsrModelKey, type FromWorker, defaultAsrLanguage, modelOf, packOf } from './models';
 
 export interface AsrStatus {
   device?: AsrDevice;
   cpu?: boolean; // 준비된 모델이 CPU 로만 불러온 것인지
   loading?: { model: AsrModelKey; progress: number; loaded: number; total: number };
   ready?: AsrModelKey;
+  pack?: string; // 준비된 언어팩 (언어마다 파일이 다른 모델만)
   temporary?: boolean;
   error?: string;
 }
@@ -45,7 +46,7 @@ function getWorker(): Worker {
         setStatus({ loading: { model: m.model, progress: m.progress, loaded: m.loaded, total: m.total }, error: undefined });
         break;
       case 'ready':
-        setStatus({ ready: m.model, device: m.device, cpu: m.cpu, loading: undefined, temporary: m.temporary, error: undefined });
+        setStatus({ ready: m.model, device: m.device, cpu: m.cpu, pack: m.pack, loading: undefined, temporary: m.temporary, error: undefined });
         break;
       case 'partial':
         partialHandlers.get(m.streamId)?.(m.text);
@@ -73,14 +74,13 @@ export function subscribeAsr(fn: (s: AsrStatus) => void): () => void {
 }
 
 // cpu 를 안 주면 저장된 설정("CPU 로만")을 따름
-export function isAsrReady(model: AsrModelKey, cpu = loadAsrSettings().cpuOnly): boolean {
-  const m = modelOf(model);
-  return status.ready === model && (!m.dtype || status.cpu === cpu);
+export function isAsrReady(model: AsrModelKey, language: string, cpu = loadAsrSettings().cpuOnly, s = status): boolean {
+  return s.ready === model && (!modelOf(model).dtype || s.cpu === cpu) && (s.pack ?? '') === packOf(model, language);
 }
 
-export function preloadAsr(model: AsrModelKey, cpu = loadAsrSettings().cpuOnly) {
-  if (isAsrReady(model, cpu)) return;
-  getWorker().postMessage({ type: 'load', model, cpu });
+export function preloadAsr(model: AsrModelKey, language: string, cpu = loadAsrSettings().cpuOnly) {
+  if (isAsrReady(model, language, cpu)) return;
+  getWorker().postMessage({ type: 'load', model, language, cpu });
 }
 
 export interface AsrStream {
