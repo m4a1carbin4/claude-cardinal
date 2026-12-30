@@ -198,6 +198,8 @@ a.chip:hover { color: var(--text); border-color: var(--accent); }
   .composer { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
   .panel, .channel-panel { padding: 12px 12px; }
 }
+/* 스테이지 오버레이 안: 오른쪽 위 ✕ 자리 (stage-page/stage.css .st-console-close) */
+.topbar.embedded { padding-right: 56px; }
 .app { height: 100dvh; }
 html.mobile-env, html.mobile-env body { overscroll-behavior-y: none; }
 .app.mobile-env { height: var(--vv-height, 100dvh); }

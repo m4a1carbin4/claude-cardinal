@@ -83,6 +83,13 @@ The old stage worked by watching the admin sessions' transcripts and screens. As
 - 1100 px and up: both panels start open with the character between them. 700–1100 px: only the chat starts open, and opening one collapses the other (there is no room for the character otherwise). 700 px or less: both start collapsed; opened, a panel covers the screen but leaves the input box
 - Path checks are the web drive API's own (`..` and links pointing outside are refused). See [web drive](drive.en.md)
 
+**Cardinal console overlay**: `<session> 열기` at the top of the chat panel covers the Stage with the Cardinal console (`/`). The page never navigates, so the `/ws/stage` connection, speech, microphone and recogniser workers carry on (it keeps listening and speaking while the console is open).
+
+- Close with the top-right `✕`, Back (the Android app too) or `스테이지` in the console's status menu. `Ctrl`/`⌘`/`Shift`/middle click still open a new tab or window
+- The console loads once, on first open, as an `iframe` of `/?embed=1#s=<session>`; closing only hides it. The terminal you were viewing stays connected while hidden. Opening it from another channel changes just the hash
+- Reloading while it is open reopens it. If you changed the server token in the console, closing it reloads the Stage once
+- The covered console cannot open a Stage tile (a nested Stage would mean a second connection and microphone)
+
 Also:
 
 - 🎤 voice input: see [Voice input](#voice-input) below
@@ -156,6 +163,7 @@ Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay 
 ### Channel tests
 
 - `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), the import, path guards
+- `cd web && pnpm build && pnpm test:stage-console`: on the same server, checks that the connection, microphone and recogniser survive opening and closing the console, plus Back and the key bar above a phone keyboard (speech models, synthesis and the terminal are mocked; the keyboard is simulated by shrinking the viewport)
 - `cd web && pnpm build && pnpm test:stage-channel`: starts a real server on a temporary home and random port (`server/tests/stage_server.py`, fake sessions) and checks the round trip, speech, the drive panel and screen widths in a browser. `PYTHON` (default `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS` (screenshot folder)
 
 ## Voice (TTS)
@@ -257,7 +265,7 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 
 | File | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
+| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/` | `route.ts` opens and closes microphones and picks media or call output, `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |

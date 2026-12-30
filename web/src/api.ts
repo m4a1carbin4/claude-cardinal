@@ -24,7 +24,8 @@ import type {
 
 const TOKEN_KEY = 'cardinal.token';
 
-function readStored(): string | null {
+/** 이 브라우저에 저장된 토큰. 다른 창(콘솔 iframe)에서 바꾼 것까지 보임 */
+export function storedToken(): string | null {
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
@@ -46,7 +47,7 @@ let token: string | null = (() => {
     history.replaceState(null, '', url);
     return fromUrl;
   }
-  return readStored();
+  return storedToken();
 })();
 
 export function setToken(t: string | null) {

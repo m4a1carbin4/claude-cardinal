@@ -774,3 +774,45 @@ body.chat-open .st-echo { display: none; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* 카디널 콘솔 오버레이 (console.ts): 패널·버튼·목소리 창(z-index 100)보다 위.
+   닫아도 display 는 그대로 둠. 없애면 안의 터미널이 0칸으로 줄었다가 다시 맞춰짐 */
+.st-console {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #0e1626;
+  visibility: hidden;
+}
+.st-console.open {
+  visibility: visible;
+}
+/* 키보드가 아래 안전 영역을 이미 덮음 */
+.st-console.kb {
+  padding-bottom: 0;
+}
+.st-console iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.st-console-close {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 4px);
+  right: calc(env(safe-area-inset-right) + 8px);
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(20 32 58 / 0.85);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}

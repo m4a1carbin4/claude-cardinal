@@ -85,6 +85,13 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 - 1100px 이상: 두 패널이 다 열린 채 시작하고 캐릭터는 그 사이에. 700–1100px: 대화만 열린 채 시작하고, 하나를 열면 다른 하나가 접힘 (캐릭터 자리가 없어져서). 700px 이하: 둘 다 접힌 채 시작하고, 열면 화면을 덮되 입력창은 그대로
 - 경로 검사는 웹드라이브 API 가 그대로 함 (`..`·밖을 가리키는 링크 거절). [웹드라이브](drive.md)
 
+**카디널 콘솔 오버레이**: 대화 패널 위 `<세션> 열기` 를 누르면 카디널 콘솔(`/`)이 스테이지 위에 전체 화면으로 덮임. 페이지를 옮기지 않으므로 `/ws/stage` 연결·답변 읽기·마이크·음성 인식 워커가 그대로 이어짐 (열려 있는 동안에도 듣고 말함).
+
+- 닫기: 오른쪽 위 `✕`, 뒤로 가기(안드로이드 앱 포함), 콘솔 상태 메뉴의 `스테이지`. `Ctrl`/`⌘`/`Shift`/가운데 클릭은 전처럼 새 탭·새 창
+- 콘솔은 처음 열 때 `/?embed=1#s=<세션>` 을 `iframe` 으로 한 번만 불러오고, 닫으면 숨기기만 함. 숨은 동안에도 보던 터미널 연결은 남음. 다른 채널에서 다시 열면 주소 해시만 바꿔 그 세션으로 옮겨 감
+- 연 채로 새로고침하면 다시 열림. 콘솔에서 서버 토큰을 바꿨으면 닫을 때 스테이지를 한 번 새로 불러옴
+- 덮인 콘솔에서는 타일의 스테이지 칸을 못 엶 (스테이지가 겹치면 연결과 마이크가 둘이 됨)
+
 그 밖에:
 
 - 🎤 음성 입력: 아래 [음성 입력](#음성-입력)
@@ -159,6 +166,7 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 ### 채널 테스트
 
 - `cd server && uv run python -m unittest discover -s tests`: 라우트 매칭, 이벤트·답장·먼저 보내기·이전 대화(MCP 도구까지), 기록 옮기기, 경로 방어
+- `cd web && pnpm build && pnpm test:stage-console`: 같은 서버로 콘솔 오버레이를 여닫는 동안 연결·마이크·인식 워커가 이어지는지, 뒤로 가기, 폰 키보드 위 키바를 검사 (음성 모델·합성·터미널은 모의, 키보드는 창 줄이기로 흉내)
 - `cd web && pnpm build && pnpm test:stage-channel`: 임시 홈·임의 포트에 진짜 서버를 띄우고(`server/tests/stage_server.py`, 세션은 가짜) 브라우저로 왕복·음성·드라이브 패널·화면 폭을 검사. `PYTHON`(기본 `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS`(스크린샷 폴더)
 
 ## 목소리 (TTS)
@@ -358,7 +366,7 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 | 파일 | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
+| `web/stage.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `console.ts` 콘솔 오버레이 (콘솔 쪽은 `web/src/embed.ts`), `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
 | `web/src/stage-page/wake.ts` | 호출어: 이름으로 시작하는지 (자모로 풀어 비슷한 것까지) |
 | `web/src/stage-page/tts/` | 목소리: `backend.ts` 엔진 둘(기기·호스트)·스트리밍 생성·wav/npy/slerp, `player.ts` 빈틈 없는 PCM 재생(입 모양), `manager.ts` 엔진 고르기·대사 생성 큐·끊기, `voices.ts` 목소리 저장소·엔진별 화자 필드, `panel.tsx` 패널 줄, `designer.tsx` 목소리 디자인 창 |
 | `server/cardinal_server/stage_tts.py` | 호스트 TTS 프록시(스트리밍 그대로), zonos3-server 띄우기·끄기, 목소리 저장소 |

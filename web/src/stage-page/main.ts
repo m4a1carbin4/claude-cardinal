@@ -1,9 +1,10 @@
 // 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)마다 채널 하나 (claude → 아로나, agy → 프라나, codex → 코덱스).
 // 슬랙·디스코드처럼 라우트로 이어진 세션과 메시지만 주고받음 (/ws/stage, docs/stage.md)
-import { ApiError, api, authUrl, currentToken, wsUrl } from '../api';
+import { ApiError, api, authUrl, currentToken, storedToken, wsUrl } from '../api';
 import { BackgroundLayer, CharacterStage, SpineRenderer, unlockAudio, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
 import { appChannel, onAppChannel, takeUrlChannel } from './app';
+import { mountConsole } from './console';
 import { createChat, type Chat, type ChatFile, type Row } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
 import { driveChanged, mountDrive } from './drive';
@@ -539,9 +540,22 @@ function openChannel(a: AdminAgent) {
 }
 for (const a of ADMIN_AGENTS) agentBtns[a].addEventListener('click', () => openChannel(a));
 
+// 콘솔은 페이지를 옮기지 않고 위에 덮어 엶 (console.ts). 새 탭·새 창으로 여는 클릭은 링크 그대로
+const consoleOverlay = mountConsole($('console'), () => {
+  // 콘솔에서 토큰을 넣거나 바꿨으면 이 페이지의 연결·쿠키도 새 토큰으로 다시 시작해야 함
+  const stored = storedToken();
+  if (stored && stored !== token) location.reload();
+});
+chatLink.addEventListener('click', (e) => {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  consoleOverlay.open(channels[activeAgent]?.sessions[0] ?? null);
+});
+
 // 앱의 답변 알림을 눌러 들어옴: 그 채널로 바꾸고, 온 글을 바로 읽게 대화 패널을 엶
 onAppChannel((a) => {
   if (!isAdminAgent(a)) return;
+  consoleOverlay.close();
   openChannel(a);
   panelToggle.set(true);
 });

@@ -1,55 +1,20 @@
 // 진짜 카디널 서버(임시 홈·임의 포트, 가짜 세션)에 /stage 를 붙여 채널 왕복·드라이브 패널·반응형을 검사한다.
 // PYTHON: cardinal_server 의존성이 있는 파이썬 (기본 ../server/.venv/bin/python). SHOTS: 스크린샷 폴더
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { createHmac } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
+import { startServer } from './stage-server.mjs';
 
-const serverDir = resolve('../server');
 const shots = process.env.SHOTS;
 
 test('Stage works as a routed channel with a drive panel', { timeout: 120_000 }, async (t) => {
-  const proc = spawn(process.env.PYTHON || resolve(serverDir, '.venv/bin/python'), ['tests/stage_server.py'], {
-    cwd: serverDir,
-    env: { ...process.env, PYTHONPATH: serverDir, CARDINAL_WEB_DIST: resolve(process.env.STAGE_DIST || 'dist') },
-    stdio: ['ignore', 'pipe', process.env.STAGE_DEBUG ? 'inherit' : 'ignore'],
-  });
-  t.after(() => proc.kill('SIGTERM'));
-  const { url, home } = JSON.parse(await new Promise((ok, no) => {
-    createInterface({ input: proc.stdout }).once('line', ok);
-    proc.once('exit', (c) => no(new Error(`server exited ${c}`)));
-  }));
-  for (let i = 0; ; i++) {
-    try {
-      if ((await fetch(url + '/api/e2e/ready', { method: 'POST' })).ok) break;
-    } catch {
-      if (i > 100) throw new Error('server not ready');
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
+  const { url, home, tool } = await startServer(t);
   mkdirSync(home + '/drive/sessions/other-session', { recursive: true });
   mkdirSync(home + '/drive/shared', { recursive: true });
   writeFileSync(home + '/drive/shared/메모.md', '# 공용 메모\n\n스테이지에서 보는 글');
   copyFileSync('public/banner.png', home + '/drive/sessions/other-session/banner.png');
 
-  // 세션 안 모델이 부르는 것과 같은 MCP 요청
-  const tool = async (session, name, args = {}) => {
-    const id = 'id-' + session;
-    const key = createHmac('sha256', readFileSync(home + '/mcp.key', 'utf8').trim()).update(id).digest('hex');
-    const res = await fetch(url + '/mcp/worker', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-cardinal-instance': id, 'x-cardinal-key': key },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
-    });
-    const body = await res.text();
-    const { result } = JSON.parse(body.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? body);
-    assert.ok(!result.isError, result.content[0].text);
-    return result.content[0].text;
-  };
   const lastEvent = async () => (await (await fetch(url + '/api/events?limit=1')).json())[0];
 
   const browser = await chromium.launch({
