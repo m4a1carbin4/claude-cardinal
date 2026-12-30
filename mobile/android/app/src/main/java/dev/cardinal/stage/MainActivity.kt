@@ -134,6 +134,10 @@ class MainActivity : BridgeActivity() {
                 else super.onPermissionRequest(request)
             }
         }
+        bridge.webView.setDownloadListener { url, _, disposition, mime, _ ->
+            val file = Uri.parse(url)
+            if (origin(file) == config.serverUrl?.let { origin(Uri.parse(it)) }) Downloads.start(this, file, disposition, mime)
+        }
         bridge.webViewClient = object : BridgeWebViewClient(bridge) {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)

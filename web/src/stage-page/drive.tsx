@@ -17,7 +17,8 @@ function kindOf(e: DriveEntry): Kind {
   if (t.startsWith('image/')) return 'image';
   if (t.startsWith('video/') && !/\.ts$/i.test(e.name)) return 'video'; // .ts 는 타입스크립트로 봄
   if (t.startsWith('audio/')) return 'audio';
-  if (t === 'application/pdf') return 'pdf';
+  // PDF 를 못 그리는 브라우저(안드로이드)는 미리보기를 여는 순간 파일을 받아 버림
+  if (t === 'application/pdf') return navigator.pdfViewerEnabled === false ? 'none' : 'pdf';
   // 나머지는 글로 읽어 보고, UTF-8 이 아니면 서버가 거절함
   return (e.size ?? 0) <= TEXT_BYTES ? 'text' : 'none';
 }
