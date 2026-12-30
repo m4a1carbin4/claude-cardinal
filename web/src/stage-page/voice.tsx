@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   type AsrSettings,
   type AsrStatus,
@@ -17,7 +17,7 @@ import { type UtterancePayload, VoiceListener, listenSupported } from '../asr/li
 import { type LiveModel } from '../asr/live.worker';
 import { LiveInput, type LiveStatus, streamFor } from '../asr/live';
 import { modelOf } from '../asr/models';
-import { beginPlayback, endPlayback, playingMedia } from '../asr/route';
+import { beginPlayback, callConnecting, endPlayback, playingMedia, subscribeCall } from '../asr/route';
 import { audioContext } from '../stage/agent/audio';
 import { AsrOptions } from '../components/MicInput';
 import { appVoice } from './app';
@@ -153,6 +153,7 @@ export function StageVoice({
   const [pending, setPending] = useState(0); // 글자로 바꾸는 중인 마디 수
   const [awake, setAwake] = useState(isAwake); // 호출어 없이 받는 중
   const [opening, setOpening] = useState(false);
+  const connecting = useSyncExternalStore(subscribeCall, callConnecting);
   const [partial, setPartial] = useState('');
   const [aux, setAux] = useState<Partial<Record<LiveModel, LiveStatus>>>({});
   const auxWorker = useRef<LiveInput | undefined>(undefined);
@@ -514,7 +515,7 @@ export function StageVoice({
   const preparing = extras.find((s) => s.progress < 100 && !s.error);
   const unavailable = extras.filter((s) => s.error).map((s) => MODEL_NAME[s.model]);
   const loading = asr.loading?.model === asrSettings.model ? asr.loading : undefined;
-  const label = paused && listening ? '⏸ 듣기 대기' : opening ? '준비 중…' :
+  const label = paused && listening ? '⏸ 듣기 대기' : opening ? (connecting ? '블루투스 연결 중…' : '준비 중…') :
     vs.mode === 'click'
       ? recording
         ? `■ ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`

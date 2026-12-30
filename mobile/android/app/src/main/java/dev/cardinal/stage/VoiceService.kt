@@ -28,7 +28,7 @@ class VoiceService : Service() {
             } else {
                 0
             }
-            ServiceCompat.startForeground(this, 1, notification(), type)
+            ServiceCompat.startForeground(this, ID, notification(this), type)
         } catch (e: Exception) {
             Log.e(TAG, "서비스를 못 켬", e)
             stopSelf()
@@ -54,32 +54,40 @@ class VoiceService : Service() {
         Log.i(TAG, "서비스 꺼짐")
     }
 
-    private fun notification(): Notification {
-        getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(CHANNEL, "음성 대화", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Cardinal Stage")
-            .setContentText("음성 대화 중")
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setSilent(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
-    }
-
     companion object {
         const val TAG = "CardinalStage"
         private const val CHANNEL = "voice"
+        private const val ID = 1
 
         var running = false
             private set
+        private var bluetooth = false
+
+        /** 차에서 붙었는지 폰만 보고 알 수 있게 알림에 적는다 */
+        fun bluetooth(context: Context, on: Boolean) {
+            bluetooth = on
+            if (running) context.getSystemService(NotificationManager::class.java).notify(ID, notification(context))
+        }
 
         fun start(context: Context) = context.startForegroundService(Intent(context, VoiceService::class.java))
 
         fun stop(context: Context) = context.stopService(Intent(context, VoiceService::class.java))
+
+        private fun notification(context: Context): Notification {
+            context.getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(NotificationChannel(CHANNEL, "음성 대화", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(
+                context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+            )
+            return NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("Cardinal Stage")
+                .setContentText(if (bluetooth) "음성 대화 중 · 블루투스 통화로 듣는 중" else "음성 대화 중")
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setSilent(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .build()
+        }
     }
 }

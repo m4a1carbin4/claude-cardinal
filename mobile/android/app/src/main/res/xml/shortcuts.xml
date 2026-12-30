@@ -20,4 +20,14 @@
             android:targetPackage="dev.cardinal.stage"
             android:targetClass="dev.cardinal.stage.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="sound"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sound_log">
+        <intent
+            android:action="dev.cardinal.stage.SOUND_LOG"
+            android:targetPackage="dev.cardinal.stage"
+            android:targetClass="dev.cardinal.stage.MainActivity" />
+    </shortcut>
 </shortcuts>

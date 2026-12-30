@@ -26,6 +26,7 @@ class StageStore(context: Context) {
     var notify by flag("notify", true)
     var askedNotification by flag("asked_notify_v2", false)
     var askedBattery by flag("asked_battery", false)
+    var askedBluetooth by flag("asked_bluetooth", false)
 
     fun setServer(url: Uri) {
         val clean = url.buildUpon().clearQuery().build().toString()

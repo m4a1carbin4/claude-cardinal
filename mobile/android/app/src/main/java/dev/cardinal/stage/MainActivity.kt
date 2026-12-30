@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,7 +40,10 @@ import org.json.JSONObject
 class MainActivity : BridgeActivity() {
     private val store by lazy { StageStore(this) }
     private val main = Handler(Looper.getMainLooper())
-    private val askNotification = registerForActivityResult(RequestPermission()) {}
+    private val askNotification = registerForActivityResult(RequestPermission()) { asking = false }
+    private var asking = false // 알림 권한 창이 떠 있음. 다른 안내를 겹치지 않는다
+    private val askBluetooth = registerForActivityResult(RequestPermission()) {}
+    private val call by lazy { CallAudio(applicationContext) }
     private val release = Runnable {
         stage?.keepAwake = false
         VoiceService.stop(this)
@@ -70,8 +74,10 @@ class MainActivity : BridgeActivity() {
         }
         if (url == null || intent.action == CHANGE_SERVER) askServer(saved)
         else if (intent.action == NOTIFY_SETTINGS && !fromHistory) notifySettings()
+        else if (intent.action == SOUND_LOG && !fromHistory) soundLog()
         else if (store.notify && !NotifyService.allowed(this) && !store.askedNotification) {
             store.askedNotification = true
+            asking = true
             askNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -95,8 +101,9 @@ class MainActivity : BridgeActivity() {
         NotifyService.startIfOn(this)
         if (store.server != null && store.notify && NotifyService.allowed(this) && !store.askedBattery) {
             store.askedBattery = true
-            if (!batteryFree()) askBattery()
+            if (!batteryFree()) return askBattery()
         }
+        askBluetoothOnce()
     }
 
     private fun screen(change: Screen.() -> Screen) {
@@ -142,6 +149,7 @@ class MainActivity : BridgeActivity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 page = null
+                call.reset() // 옛 페이지의 마이크는 닫혔다
                 screen { copy(onStage = url != null && Uri.parse(url).path == "/stage", channel = null) }
             }
 
@@ -159,12 +167,14 @@ class MainActivity : BridgeActivity() {
         when (intent.action) {
             CHANGE_SERVER -> askServer(server)
             NOTIFY_SETTINGS -> notifySettings()
+            SOUND_LOG -> soundLog()
             OPEN_CHANNEL -> channelOf(intent)?.let { c -> page?.postMessage(c) ?: bridge.webView.loadUrl(channelUrl(server, c)) }
         }
     }
 
     override fun onDestroy() {
         main.removeCallbacks(release)
+        call.destroy()
         VoiceService.stop(this)
         super.onDestroy()
     }
@@ -184,6 +194,13 @@ class MainActivity : BridgeActivity() {
             if (!isMainFrame || channel !in STAGE_CHANNELS) return@addWebMessageListener
             page = reply
             screen { copy(onStage = true, channel = channel) }
+        }
+        // 페이지 → 앱: 'open' 마이크를 열려 함, 'close' 다 닫음. 앱 → 페이지: 'ready' 이제 열어도 됨 (web/src/asr/route.ts)
+        WebViewCompat.addWebMessageListener(web, "CardinalAudio", setOf(origin(server))) { _, message, _, isMainFrame, reply ->
+            if (!isMainFrame) return@addWebMessageListener
+            if (message.data != "open") call.close()
+            else if (canRecord()) call.open { reply.postMessage("ready") }
+            else reply.postMessage("ready") // 마이크 권한부터. 허용하면 웹뷰가 블루투스를 고른다
         }
     }
 
@@ -207,6 +224,34 @@ class MainActivity : BridgeActivity() {
         } catch (e: IllegalStateException) {
             Log.e(TAG, "뒤에 있을 때는 서비스를 켤 수 없음", e)
         }
+    }
+
+    /** 없어도 폰 마이크로는 된다. 시스템 창은 까닭을 말해 주지 않으므로 먼저 알린다 */
+    private fun askBluetoothOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || asking || store.server == null || store.askedBluetooth) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)) return
+        store.askedBluetooth = true
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) return
+        AlertDialog.Builder(this)
+            .setTitle("차·이어폰 블루투스")
+            .setMessage("차나 이어폰의 마이크로 듣고 말하려면 다음 창에서 근처 기기를 허용하세요. 허용하지 않으면 폰 마이크로 들을 수 있습니다.")
+            .setPositiveButton("계속") { _, _ -> askBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }
+            .setNegativeButton("나중에", null)
+            .show()
+    }
+
+    /** adb 없이 차에서 바로 기록을 꺼낼 수 있게 */
+    private fun soundLog() {
+        val text = "앱 ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE} (${Build.VERSION.SDK_INT}), WebView ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName}\n" +
+            "지금: ${call.state()}\n\n${SoundLog.text()}"
+        AlertDialog.Builder(this)
+            .setTitle("소리 진단")
+            .setMessage(text)
+            .setPositiveButton("공유") { _, _ ->
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+            }
+            .setNegativeButton("닫기", null)
+            .show()
     }
 
     // ---- 답변 알림 ----
@@ -291,6 +336,7 @@ class MainActivity : BridgeActivity() {
         const val OPEN_CHANNEL = "dev.cardinal.stage.OPEN_CHANNEL"
         const val EXTRA_CHANNEL = "channel"
         private const val NOTIFY_SETTINGS = "dev.cardinal.stage.NOTIFY_SETTINGS"
+        private const val SOUND_LOG = "dev.cardinal.stage.SOUND_LOG"
         private const val CHANGE_SERVER = "dev.cardinal.stage.CHANGE_SERVER"
 
         // 인텐트로 넘기면 다른 앱이 아무 주소나 열게 할 수 있어 앱 안에서만 넘긴다

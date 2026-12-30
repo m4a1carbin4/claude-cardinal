@@ -180,6 +180,8 @@ While a microphone is open, mobile browsers play sound as a **call**, so a car o
 
 Media first (`web/src/asr/route.ts`) stops the track and suspends the capture AudioContext, waits 0.5 s (in parallel with synthesis), sets `navigator.audioSession.type = 'playback'` (Safari 16.4+ only, absent in Chrome), then plays through a **separate** AudioContext (`latencyHint: 'playback'`) after 0.3 s of leading silence, so a waking Bluetooth link does not clip the first syllable. After the reply it suspends that context and reopens the microphone, retrying up to 4 times, or when the page is visible again. A denied permission is not asked again. The separate context matters because Android Chrome fixes call or media usage when it creates an output stream and reuses a closed stream with the same settings for 5 s.
 
+In the Android app, the app connects the car or headset for calls before the microphone opens and releases it after the last one closes. The button shows `블루투스 연결 중…` meanwhile ([mobile/README.md](../mobile/README.md)).
+
 Limits: a web page cannot choose A2DP or HFP directly. **While listening** the phone is still in call mode, so music from other apps may stop or sound muffled. Switching time depends on the car and phone, and words spoken before the button returns to `🎧 듣는 중` are lost. Not yet verified on a real phone or Bluetooth device.
 
 ## Expressions
