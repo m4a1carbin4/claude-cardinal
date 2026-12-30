@@ -221,7 +221,9 @@ In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (o
 
 ## Android app
 
-[`mobile/`](../mobile/README.md) (Korean). Loads this same page, but keeps listening and speaking with the screen off while voice is in use. Browsers and the PWA may stop when the screen turns off. The page only tells the app whether the mic, a pending reply or playback is active (`stage-page/app.ts`).
+[`mobile/`](../mobile/README.md) (Korean). Loads this same page, but keeps listening and speaking with the screen off while voice is in use. Browsers and the PWA may stop when the screen turns off. The page only tells the app whether the mic, a pending reply or playback is active, and which channel is on screen (`stage-page/app.ts`).
+
+Replies and `router_send` messages also arrive as heads-up notifications while the app is closed. A service in the app connects to the same `/ws/stage` as this page; Google push is not used. Tapping one opens that channel, as `/stage?channel=<channel>` does. [mobile/README.md](../mobile/README.md) lists when they do not arrive (for example after a force stop).
 
 ## Echo of what you sent
 

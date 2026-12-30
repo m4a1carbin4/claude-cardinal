@@ -12,3 +12,28 @@ export function appVoice(use: Use, on: boolean) {
   // 마이크 권한을 받기 전의 신호는 앱이 넘기므로, 쓰기 시작할 때마다 다시 알린다
   if (on || !uses.size) app.postMessage(on ? 'active' : 'idle');
 }
+
+interface ChannelPort {
+  postMessage(channel: string): void;
+  onmessage: ((e: { data: string }) => void) | null;
+}
+const port = () => (window as Window & { CardinalChannel?: ChannelPort }).CardinalChannel;
+
+/** 보고 있는 채널을 앱에 알린다. 앱은 그 채널의 답변 알림을 띄우지 않는다. */
+export const appChannel = (channel: string) => port()?.postMessage(channel);
+
+/** 앱에서 답변 알림을 누르면 그 채널을 연다 */
+export function onAppChannel(open: (channel: string) => void) {
+  const p = port();
+  if (p) p.onmessage = (e) => open(e.data);
+}
+
+/** 주소의 ?channel= (앱이 꺼진 채 알림을 눌렀을 때). 새로고침하면 다시 쓰지 않게 지운다. */
+export function takeUrlChannel(): string | null {
+  const url = new URL(location.href);
+  const channel = url.searchParams.get('channel');
+  if (channel === null) return null;
+  url.searchParams.delete('channel');
+  history.replaceState(null, '', url);
+  return channel;
+}

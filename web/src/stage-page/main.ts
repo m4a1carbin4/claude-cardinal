@@ -3,6 +3,7 @@
 import { ApiError, api, authUrl, currentToken, wsUrl } from '../api';
 import { BackgroundLayer, CharacterStage, SpineRenderer, unlockAudio, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
+import { appChannel, onAppChannel, takeUrlChannel } from './app';
 import { createChat, type Chat, type ChatFile, type Row } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
 import { driveChanged, mountDrive } from './drive';
@@ -354,6 +355,7 @@ function renderChannels() {
 function selectChannel(a: AdminAgent) {
   activeAgent = a;
   unread.delete(a);
+  appChannel(a);
   switchCharacter(a);
   renderChannels();
   updatePlaybackButtons();
@@ -529,14 +531,22 @@ function sendText(text: string): boolean {
   return true;
 }
 
-for (const a of ADMIN_AGENTS) {
-  agentBtns[a].addEventListener('click', () => {
-    if (activeAgent === a) return;
-    awaitReply(false);
-    selectChannel(a);
-    if (ws?.readyState === WebSocket.OPEN) sendWs({ type: 'select' });
-  });
+function openChannel(a: AdminAgent) {
+  if (activeAgent === a) return;
+  awaitReply(false);
+  selectChannel(a);
+  if (ws?.readyState === WebSocket.OPEN) sendWs({ type: 'select' });
 }
+for (const a of ADMIN_AGENTS) agentBtns[a].addEventListener('click', () => openChannel(a));
+
+// 앱의 답변 알림을 눌러 들어옴: 그 채널로 바꾸고, 온 글을 바로 읽게 대화 패널을 엶
+onAppChannel((a) => {
+  if (!isAdminAgent(a)) return;
+  openChannel(a);
+  panelToggle.set(true);
+});
+const urlChannel = takeUrlChannel();
+if (isAdminAgent(urlChannel)) panelToggle.set(true);
 
 adminReviveBtn.addEventListener('click', () => {
   if (sendWs({ type: 'revive' })) note(`${admins[activeAgent]} 세션 복구 요청…`);
@@ -573,11 +583,11 @@ input.addEventListener('keydown', (e) => {
 });
 api.health().then(
   (h) => {
-    selectChannel(isAdminAgent(h.admin?.active) ? h.admin.active : 'claude');
+    selectChannel(isAdminAgent(urlChannel) ? urlChannel : isAdminAgent(h.admin?.active) ? h.admin.active : 'claude');
     connectStage();
   },
   (e) => {
-    selectChannel('claude');
+    selectChannel(isAdminAgent(urlChannel) ? urlChannel : 'claude');
     if (e instanceof ApiError && e.status === 401) setStatus('off', '토큰 필요 (메인 화면에서 입력)');
     else {
       setStatus('off', '서버에 못 붙음 · 다시 붙는 중');

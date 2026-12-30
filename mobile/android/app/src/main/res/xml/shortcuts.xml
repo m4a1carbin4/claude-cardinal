@@ -10,4 +10,14 @@
             android:targetPackage="dev.cardinal.stage"
             android:targetClass="dev.cardinal.stage.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="notify"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/notify_settings">
+        <intent
+            android:action="dev.cardinal.stage.NOTIFY_SETTINGS"
+            android:targetPackage="dev.cardinal.stage"
+            android:targetClass="dev.cardinal.stage.MainActivity" />
+    </shortcut>
 </shortcuts>

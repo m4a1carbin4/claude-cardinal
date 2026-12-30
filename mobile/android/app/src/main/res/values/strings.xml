@@ -3,4 +3,5 @@
     <string name="app_name">Cardinal Stage</string>
     <string name="title_activity_main">Cardinal Stage</string>
     <string name="change_server">서버 주소</string>
+    <string name="notify_settings">답변 알림</string>
 </resources>

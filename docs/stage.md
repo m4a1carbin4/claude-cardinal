@@ -322,7 +322,9 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 ## 안드로이드 앱
 
-[`mobile/`](../mobile/README.md). 이 페이지를 그대로 띄우되, 음성을 쓰는 동안은 화면이 꺼져도 듣고 말한다. 브라우저와 PWA 는 화면이 꺼지면 멈출 수 있다. 페이지는 `stage-page/app.ts` 로 마이크·답 대기·재생 중인지만 앱에 알린다.
+[`mobile/`](../mobile/README.md). 이 페이지를 그대로 띄우되, 음성을 쓰는 동안은 화면이 꺼져도 듣고 말한다. 브라우저와 PWA 는 화면이 꺼지면 멈출 수 있다. 페이지는 `stage-page/app.ts` 로 마이크·답 대기·재생 중인지와 보고 있는 채널만 앱에 알린다.
+
+앱을 닫아 두어도 답변과 먼저 보낸 말(`router_send`)이 팝업 알림으로 온다. 앱의 서비스가 이 페이지와 같은 `/ws/stage` 에 직접 붙어 받고, 구글 푸시는 쓰지 않는다. 알림을 누르면 `/stage?channel=<채널>` 처럼 그 채널이 열린다. 언제 안 오는지는 [mobile/README.md](../mobile/README.md) 의 "언제까지 오나".
 
 ## 내가 보낸 말 표시
 
