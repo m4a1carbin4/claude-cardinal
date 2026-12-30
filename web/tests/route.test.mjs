@@ -74,3 +74,36 @@ test('playback stopped while waiting never switches to media, and call mode neve
   legacy.route.endPlayback();
   assert.deepEqual(legacy.calls, ['open', 'stop']);
 });
+
+test('the android app connects bluetooth before the microphone opens and releases it after the last one closes', async () => {
+  const { calls, route } = await load({ saved: { mode: 'media' } });
+  const port = { onmessage: null, postMessage: (m) => calls.push(`app ${m}`) };
+  globalThis.CardinalAudio = port;
+  try {
+    const first = route.openMic({});
+    const second = route.openMic({});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(route.callConnecting(), false);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(route.callConnecting(), true); // 화면에 '연결 중'
+    assert.deepEqual(calls.splice(0), ['play-and-record', 'app open']);
+    port.onmessage({ data: 'ready' });
+    assert.equal(route.callConnecting(), false);
+    const mics = await Promise.all([first, second]);
+    assert.deepEqual(calls.splice(0), ['open', 'open']);
+    route.closeMic(mics[0]);
+    assert.deepEqual(calls.splice(0), ['stop']);
+    route.closeMic(mics[1]);
+    assert.deepEqual(calls.splice(0), ['stop', 'app close', 'auto']);
+
+    // 실패해도 놓는다
+    navigator.mediaDevices.getUserMedia = async () => { throw new Error('no'); };
+    const failed = route.openMic({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    port.onmessage({ data: 'ready' });
+    await assert.rejects(failed);
+    assert.deepEqual(calls.splice(0), ['play-and-record', 'app open', 'app close', 'auto']);
+  } finally {
+    delete globalThis.CardinalAudio;
+  }
+});

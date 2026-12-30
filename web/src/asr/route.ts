@@ -72,6 +72,57 @@ function setSession(type: SessionType) {
   }
 }
 
+// ---- 안드로이드 앱 (mobile/) ----
+
+// 앱은 마이크를 열기 전에 차·이어폰을 통화로 붙이고, 다 닫으면 뗀다. 브라우저에는 없어서 바로 지나간다.
+interface CallPort {
+  postMessage(message: 'open' | 'close'): void;
+  onmessage: ((e: { data: string }) => void) | null;
+}
+const callPort = () => (globalThis as { CardinalAudio?: CallPort }).CardinalAudio;
+// 앱은 2.5초 안에 답한다. 답이 없어도 듣기는 한다.
+const CALL_WAIT_MS = 4000;
+let call: Promise<void> | undefined;
+let connecting = false;
+const callSubs = new Set<() => void>();
+function setConnecting(on: boolean) {
+  if (connecting === on) return;
+  connecting = on;
+  callSubs.forEach((f) => f());
+}
+/** 차·이어폰을 붙이느라 아직 못 듣는 중. 이때 한 말은 빠지므로 화면에 알린다. */
+export const callConnecting = () => connecting;
+export function subscribeCall(f: () => void) {
+  callSubs.add(f);
+  return () => void callSubs.delete(f);
+}
+
+function enterCall() {
+  const port = callPort();
+  if (!port) return;
+  return (call ??= new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      clearTimeout(slow);
+      setConnecting(false);
+      resolve();
+    };
+    const timer = setTimeout(done, CALL_WAIT_MS);
+    // 블루투스가 없으면 바로 답이 와서 표시하지 않는다
+    const slow = setTimeout(() => setConnecting(true), 150);
+    port.onmessage = (e) => {
+      if (e.data === 'ready') done();
+    };
+    port.postMessage('open');
+  }));
+}
+
+function leaveCall() {
+  if (!call) return;
+  call = undefined;
+  callPort()?.postMessage('close');
+}
+
 // ---- 마이크 ----
 
 let mics = 0; // 열려 있거나 여는 중
@@ -82,6 +133,7 @@ const opened = new WeakSet<MediaStream>();
 function dropMic() {
   closedAt = performance.now();
   if (--mics) return;
+  leaveCall();
   if (!playing) setSession('auto');
   idleSubs.forEach((f) => f());
 }
@@ -94,6 +146,7 @@ export async function openMic(audio: MediaTrackConstraints): Promise<MediaStream
       setSession('play-and-record');
       if (!playing) await player?.suspend().catch(() => {});
     }
+    await enterCall();
     const stream = await navigator.mediaDevices.getUserMedia({ audio });
     opened.add(stream);
     return stream;
