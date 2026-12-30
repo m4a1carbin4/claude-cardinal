@@ -103,7 +103,7 @@ Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemo
 | 누르는 동안 (push-to-talk) | Hold 🎤 or Space. The mic closes after one minute of inactivity | Send on release |
 | 계속 듣기 (hands-free) | Toggle with 🎧 or M. Stage detects each utterance | Send once per utterance |
 
-**During audio playback** Stage pauses the microphone track and capture processor. Speech and noise cannot interrupt playback. **■ 재생 중단** stops audio, bubbles, pending lines and synthesis for this reply. Hands-free capture resumes after a 240 ms echo tail, whether playback finished or was stopped. Text-only bubbles leave the mic active.
+**During audio playback** Stage does not listen. On phones and tablets it closes the microphone and reopens it afterwards (see [Audio output](#audio-output-bluetooth)). Speech and noise cannot interrupt playback. **■ 재생 중단** stops audio, bubbles, pending lines and synthesis for this reply. Hands-free capture resumes after a 240 ms echo tail, whether playback finished or was stopped. Text-only bubbles leave the mic active.
 
 **↻ 다시 재생** replays the last reply from the start, including expressions. Each message a session sends is one reply. It sends no prompt and creates no new log entry. Stage holds up to 16 MiB of completed synthesized audio for the last reply in memory. It can synthesize missing lines again, including after loading history. With speech disabled, replay shows bubbles only.
 
@@ -169,6 +169,19 @@ The character **reads its lines aloud** with [ZONOS3-Mini](https://huggingface.c
 - Config: `CARDINAL_STAGE_TTS_URL` (default `http://127.0.0.1:1919`, empty = off), `CARDINAL_STAGE_TTS_CMD` / `CARDINAL_STAGE_TTS_CWD` (Cardinal starts/stops zonos3-server), `CARDINAL_STAGE_TTS_ENGINE`, `CARDINAL_STAGE_TTS_MODELS`, `CARDINAL_STAGE_TTS_VOICES`
 - Not verified on a real GPU yet (the test box only gave headless Chrome SwiftShader; the device path was checked functionally there)
 
+### Audio output (Bluetooth)
+
+While a microphone is open, mobile browsers play sound as a **call**, so a car or headset drops to call quality (HFP: quiet and muffled). Setting `track.enabled = false` does not release it; the microphone has to be closed to get **media** output (A2DP) back. Expand the `🔊` row to choose (saved per browser as `cardinal.stage.output`):
+
+- `자동` (automatic, default): media first on phones and tablets, previous behaviour on desktops
+- `미디어 우선` (media first): close the microphone while speaking, reopen it afterwards
+- `기존` (previous): keep the microphone open but muted. Listening resumes faster
+- `소리 크기` (volume): 1, 1.5, 2 or 3 times, through a limiter when above 1
+
+Media first (`web/src/asr/route.ts`) stops the track and suspends the capture AudioContext, waits 0.5 s (in parallel with synthesis), sets `navigator.audioSession.type = 'playback'` (Safari 16.4+ only, absent in Chrome), then plays through a **separate** AudioContext (`latencyHint: 'playback'`) after 0.3 s of leading silence, so a waking Bluetooth link does not clip the first syllable. After the reply it suspends that context and reopens the microphone, retrying up to 4 times, or when the page is visible again. A denied permission is not asked again. The separate context matters because Android Chrome fixes call or media usage when it creates an output stream and reuses a closed stream with the same settings for 5 s.
+
+Limits: a web page cannot choose A2DP or HFP directly. **While listening** the phone is still in call mode, so music from other apps may stop or sound muffled. Switching time depends on the car and phone, and words spoken before the button returns to `🎧 듣는 중` are lost. Not yet verified on a real phone or Bluetooth device.
+
 ## Expressions
 
 Named by showing each one. The admin prompt has the same list.
@@ -216,7 +229,7 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 | --- | --- |
 | `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
-| `web/src/asr/` | `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
+| `web/src/asr/` | `route.ts` opens and closes microphones and picks media or call output, `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |
 | `web/vite.config.ts` | `stage.html` build input, dev server `/stage-assets` proxy |
 | `server/cardinal_server/channel/stage_adapter.py` | the stage channel adapter: sending, attachments, connection state, history for the page |
@@ -237,6 +250,7 @@ As a channel (isolated server + headless Chromium with fake sessions, so **a rea
 
 From earlier versions (voice is unchanged, so these still apply):
 
+- Audio output: headless Chromium with a fake microphone and `audioSession` checked the media-first order, no reopening between lines, stop, retry, denied permission, push-to-talk and the previous mode. **Whether the sound really moves to A2DP needs a phone.**
 - Headless Chromium with a simulated microphone preserved a roughly 0.95 s pause inside one Korean sentence and split two separate utterances. Playback ignored speech and noise. Local stop, delayed paragraphs, replay, mic resumption, push-to-talk and button mode were also exercised. Actual phones and noisy rooms still need hardware testing.
 - Wake word: fed no-name sentence → name alone → no-name request → the first was dropped ("이름을 안 불러서 안 보냄"), the name alone made Arona answer "네, 선생님! 말씀하세요.", the following "지금 몇 시인지 알려줘" was sent without the name and the reply came out as bubbles. 8 s after the reply ended it went back to `💤 대기`. Name matching checked separately on 13 sentences ("아론아 …", "아로나야 …", "헤이 아로나, …", "아 로나 …" accepted; "아니야 …", "아라 …", "Corona …" rejected)
 - Not yet tried on a real phone (touch, on-screen keyboard)

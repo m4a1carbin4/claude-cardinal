@@ -1,0 +1,171 @@
+// 소리 길: 마이크와 음성 출력이 같은 블루투스 기기를 '통화'(HFP/SCO)와 '미디어'(A2DP) 중 무엇으로 쓰게 할지 정한다.
+//
+// 브라우저는 마이크가 열려 있는 동안 출력을 통화로 돌린다.
+//  Android Chrome  에코 제거 등을 켠 마이크가 하나라도 열려 있으면 통화 모드. 출력의 용도(통화·미디어)는 출력을 만들 때 정해지고,
+//                  닫은 출력도 설정이 같으면 5초간 다시 쓴다. 그래서 마이크를 닫는 것만으로는 부족하고, 마이크가 닫혀 있을 때만
+//                  켜는 재생 전용 AudioContext 가 따로 필요하다 (latencyHint 를 달리해 수집용과 출력이 섞이지 않게 함).
+//  iOS Safari      수음하면 play-and-record. navigator.audioSession.type 으로 직접 정할 수 있다 (16.4+).
+// track.enabled = false 로는 마이크가 닫히지 않는다.
+
+export type OutputMode = 'auto' | 'media' | 'call';
+export interface OutputSettings {
+  mode: OutputMode;
+  boost: number; // 1 = 그대로
+}
+
+type SessionType = 'auto' | 'playback' | 'play-and-record';
+
+const KEY = 'cardinal.stage.output';
+export const BOOSTS = [1, 1.5, 2, 3];
+// 마이크를 닫은 뒤 통화 → 미디어로 바뀔 시간. 대개 음성을 만드는 동안 같이 지나간다.
+export const SETTLE_MS = 500;
+// 블루투스 미디어 연결은 소리가 나와야 깨어나서 첫 음절이 잘릴 수 있다. 재생을 켜고 이만큼은 무음을 먼저 흘린다.
+// 음성을 만드는 동안에도 무음이 나가므로 생성이 이보다 오래 걸리면 더 늦어지지 않는다.
+export const LEAD_S = 0.3;
+// 다른 곳에서 마이크를 놓지 않아도(권한 창, 목소리 녹음) 말은 한다.
+const WAIT_MS = 3000;
+
+function load(): OutputSettings {
+  const settings: OutputSettings = { mode: 'auto', boost: 1 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    if (saved.mode === 'media' || saved.mode === 'call') settings.mode = saved.mode;
+    if (BOOSTS.includes(saved.boost)) settings.boost = saved.boost;
+  } catch {
+    // 기본값
+  }
+  return settings;
+}
+
+let settings = load();
+export const outputSettings = () => settings;
+export function setOutputSettings(patch: Partial<OutputSettings>) {
+  settings = { ...settings, ...patch };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch {
+    // 저장 안 돼도 이번엔 씀
+  }
+  if (!mediaFirst() && !playing) setSession('auto');
+}
+
+// iPadOS 는 Mac 으로 나와서 터치 여부로 가린다.
+const isMobile = () =>
+  /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+/** 말하는 동안 마이크를 닫고 미디어로 낼지 */
+export const mediaFirst = () => settings.mode === 'media' || (settings.mode === 'auto' && isMobile());
+
+// 값을 바꾼 적이 없으면 손대지 않는다 (기존 방식에서는 브라우저가 알아서 하던 그대로).
+let session: SessionType = 'auto';
+function setSession(type: SessionType) {
+  if (session === type) return;
+  session = type;
+  const target = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (!target) return;
+  try {
+    target.type = type;
+  } catch {
+    // 지원 안 하는 값
+  }
+}
+
+// ---- 마이크 ----
+
+let mics = 0; // 열려 있거나 여는 중
+let closedAt = -Infinity;
+const idleSubs = new Set<() => void>();
+const opened = new WeakSet<MediaStream>();
+
+function dropMic() {
+  closedAt = performance.now();
+  if (--mics) return;
+  if (!playing) setSession('auto');
+  idleSubs.forEach((f) => f());
+}
+
+export async function openMic(audio: MediaTrackConstraints): Promise<MediaStream> {
+  mics++;
+  try {
+    if (mediaFirst()) {
+      // 'playback' 인 채로는 마이크가 안 열린다. 재생용 출력도 통화 모드로 다시 만들어지지 않게 먼저 끈다.
+      setSession('play-and-record');
+      if (!playing) await player?.suspend().catch(() => {});
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio });
+    opened.add(stream);
+    return stream;
+  } catch (e) {
+    dropMic();
+    throw e;
+  }
+}
+
+/** openMic 으로 연 마이크를 놓는다. 여러 번 불러도 된다. */
+export function closeMic(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop();
+  if (opened.delete(stream)) dropMic();
+}
+
+async function micClosed() {
+  if (mics) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        idleSubs.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, WAIT_MS);
+      idleSubs.add(done);
+    });
+  }
+  const left = closedAt + SETTLE_MS - performance.now();
+  if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+}
+
+// ---- 재생 ----
+
+let player: AudioContext | undefined;
+let audibleFrom: number | undefined; // 이번 답변에서 앞 무음이 끝나는 시각
+let playing = false; // 답변 재생 중
+let media = false; // 그 답변을 미디어로 냄
+
+/** 미디어로 낼 때 쓰는 재생 전용 AudioContext */
+export const mediaContext = () => (player ??= new AudioContext({ latencyHint: 'playback' }));
+
+/** 답변 재생 시작. 끝날 때까지 같은 길을 쓰고(도중에 설정을 바꿔도), 미디어로 낼지 돌려준다. */
+export function beginPlayback() {
+  if (!playing) media = mediaFirst();
+  playing = true;
+  return media;
+}
+export const playingMedia = () => playing && media;
+
+/** 소리를 내기 직전: 마이크가 닫히기를 기다렸다가 미디어로 바꾼다. 소리를 시작해도 되는 시각(재생 컨텍스트 기준)을 돌려준다. */
+export async function startMedia() {
+  await micClosed();
+  if (!playingMedia()) return 0; // 기다리는 사이 중단됨
+  if (!mics) setSession('playback'); // 다른 녹음이 아직 쓰는 중이면 끊지 않는다
+  const ctx = mediaContext();
+  await ctx.resume();
+  return (audibleFrom ??= ctx.currentTime + LEAD_S);
+}
+
+/** 답변 재생이 다 끝남. 마이크를 다시 열기 전에 부른다. */
+export function endPlayback() {
+  playing = media = false;
+  audibleFrom = undefined;
+  void player?.suspend().catch(() => {});
+  if (!mics) setSession('auto');
+}
+
+/** 첫 터치·키 입력 때 재생 잠금을 풀어 둔다 (iOS 는 사용자 동작 밖에서 처음 켜는 것을 막음). */
+export function unlockMedia() {
+  const events = ['click', 'touchend', 'keydown'] as const;
+  const unlock = () => {
+    if (!mediaFirst() || mics) return;
+    const ctx = mediaContext();
+    void ctx.resume().then(() => events.forEach((e) => window.removeEventListener(e, unlock, true)), () => {});
+  };
+  events.forEach((e) => window.addEventListener(e, unlock, true));
+}

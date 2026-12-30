@@ -17,6 +17,7 @@ import { type UtterancePayload, VoiceListener, listenSupported } from '../asr/li
 import { type LiveModel } from '../asr/live.worker';
 import { LiveInput, type LiveStatus, streamFor } from '../asr/live';
 import { modelOf } from '../asr/models';
+import { beginPlayback, endPlayback, playingMedia } from '../asr/route';
 import { audioContext } from '../stage/agent/audio';
 import { AsrOptions } from '../components/MicInput';
 import { stripWake } from './wake';
@@ -111,12 +112,14 @@ const playback = { paused: false, follow: false, timer: 0, subs: new Set<(paused
 export function setPlayback(playing: boolean) {
   clearTimeout(playback.timer);
   if (playing && !playback.paused) {
+    beginPlayback();
     playback.paused = true;
     playback.follow ||= isAwake();
     playback.subs.forEach((f) => f(true));
   } else if (!playing && playback.paused) {
     playback.timer = window.setTimeout(() => {
       playback.paused = false;
+      endPlayback();
       if (playback.follow) wakeFor(wakeState.followMs);
       playback.follow = false;
       playback.subs.forEach((f) => f(false));
@@ -343,12 +346,14 @@ export function StageVoice({
         // 재생(다시 듣기 포함)이 사용자의 전송 동작이 되지 않도록 겹친 수동 녹음은 초안에만 남긴다.
         void finishManual(true);
       }
-      listener.current?.setPaused(paused);
+      // 미디어로 재생할 때는 마이크를 닫는다. 누르는 동안 모드는 다음에 누를 때 새로 연다.
+      if (paused && manual && playingMedia()) releaseMic();
+      listener.current?.setPaused(paused, playingMedia());
     };
     playback.subs.add(sync);
     sync(playback.paused);
     return () => { playback.subs.delete(sync); };
-  }, [finishManual]);
+  }, [finishManual, releaseMic]);
 
   const start = useCallback(async () => {
     const { vs: config, asrSettings: settings } = live.current;
@@ -374,6 +379,11 @@ export function StageVoice({
             onReady: () => {
               setOpening(false);
               setListening(true);
+            },
+            onMic: (open) => {
+              setOpening(!open);
+              // 마이크를 다시 여는 데 걸린 시간만큼 이름 없이 받는 시간이 줄지 않게
+              if (open && isAwake() && !wakeState.replying) wakeFor(wakeState.followMs);
             },
             onSpeech: (on) => {
               awakeAtStart = on && isAwake();
@@ -404,10 +414,11 @@ export function StageVoice({
                 }
               : undefined,
             smart: config.smart,
+            hold: () => playback.paused && playingMedia(),
           });
           if (signal.aborted) return l.close();
           listener.current = l;
-          l.setPaused(playback.paused);
+          l.setPaused(playback.paused, playingMedia());
         }
       }
       preloadAsr(settings.model, settings.language, settings.cpuOnly);

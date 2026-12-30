@@ -5,6 +5,7 @@ import type { AsrStream } from './client';
 import captureUrl from './capture.worklet.js?url&no-inline';
 import { Endpoint, FRAME, FRAME_MS, PRE_ROLL, TRAILING, type VadOptions } from './endpoint';
 import { concat, type LiveInput } from './live';
+import { closeMic, openMic } from './route';
 import type { CapturedFrame, VadResponse } from './vad.worker';
 
 export const listenSupported = () => !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== 'undefined';
@@ -31,6 +32,7 @@ interface ListenerOptions {
   directStream?: DirectStreamFactory;
   vad?: VadOptions;
   smart: boolean;
+  hold: () => boolean; // 지금은 마이크를 열지 않음 (미디어로 재생 중)
 }
 
 export interface ListenerHooks {
@@ -39,6 +41,7 @@ export interface ListenerHooks {
   onUtterance: (payload: UtterancePayload) => void;
   onPartial: (text: string) => void;
   onReady: () => void;
+  onMic: (open: boolean) => void; // 재생 때문에 닫았던 마이크를 다시 여는 중 / 다 엶
   onError: (message: string) => void;
   onLimit: () => void;
 }
@@ -62,6 +65,23 @@ function rms(audio: Float32Array) {
   return Math.sqrt(sum / audio.length);
 }
 
+const MIC: MediaTrackConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const REOPEN_TRIES = 4;
+const REOPEN_WAIT_MS = 500;
+
+const visible = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const check = () => {
+      if (document.hidden && !signal.aborted) return;
+      document.removeEventListener('visibilitychange', check);
+      signal.removeEventListener('abort', check);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', check);
+    signal.addEventListener('abort', check);
+    check();
+  });
+
 export class VoiceListener {
   vad?: VadOptions;
   private detector?: Worker;
@@ -78,32 +98,35 @@ export class VoiceListener {
   private closed = false;
   private paused = false;
   private epoch = 0;
+  private stream?: MediaStream; // 미디어로 재생하는 동안은 없음
+  private source?: MediaStreamAudioSourceNode;
 
   private constructor(
     private hooks: ListenerHooks,
-    private stream: MediaStream,
-    private source: MediaStreamAudioSourceNode,
+    private ctx: AudioContext,
     private cap: AudioWorkletNode,
+    private signal: AbortSignal,
   ) {}
 
   static async open(hooks: ListenerHooks, options: ListenerOptions) {
-    const { ctx, signal } = options;
+    const { ctx, signal, hold } = options;
     // 사용자 동작 중에 재생 잠금을 풀고, 권한을 기다리는 중 취소되면 뒤늦게 얻은 트랙도 닫는다.
     void ctx.resume().catch(() => {});
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    const stop = () => stream.getTracks().forEach((t) => t.stop());
+    let stream = hold() ? undefined : await openMic(MIC);
+    const stop = () => {
+      if (stream) closeMic(stream);
+      stream = undefined;
+    };
     signal.addEventListener('abort', stop, { once: true });
     let listener: VoiceListener | undefined;
     try {
       signal.throwIfAborted();
       await install(ctx);
       signal.throwIfAborted();
-      const source = ctx.createMediaStreamSource(stream);
+      if (hold()) stop(); // 여는 사이 재생이 시작됨
       const cap = new AudioWorkletNode(ctx, 'cardinal-cap', { numberOfOutputs: 0 });
-      source.connect(cap);
-      listener = new VoiceListener(hooks, stream, source, cap);
+      listener = new VoiceListener(hooks, ctx, cap, signal);
+      if (stream) listener.attach(stream);
       listener.start(options);
       return listener;
     } catch (e) {
@@ -119,7 +142,6 @@ export class VoiceListener {
     this.vad = vad;
     this.directStream = directStream;
     signal.addEventListener('abort', () => this.close(), { once: true });
-    this.stream.getAudioTracks()[0].onended = () => this.fail('마이크 연결이 끊겼습니다.');
     this.cap.onprocessorerror = () => this.fail('마이크 수집 오류');
     this.cap.port.onmessage = (e: MessageEvent<CapturedFrame>) => this.capture(e.data);
 
@@ -150,12 +172,61 @@ export class VoiceListener {
     });
   }
 
+  private attach(stream: MediaStream) {
+    this.stream = stream;
+    stream.getAudioTracks()[0].onended = () => {
+      if (this.stream === stream) this.fail('마이크 연결이 끊겼습니다.');
+    };
+    this.source = this.ctx.createMediaStreamSource(stream);
+    this.source.connect(this.cap);
+  }
+
+  private detach() {
+    const { stream } = this;
+    this.stream = undefined;
+    this.source?.disconnect();
+    this.source = undefined;
+    if (stream) closeMic(stream);
+  }
+
+  // 닫았던 마이크를 다시 연다. 블루투스가 바뀌는 중이거나 화면이 꺼져 있으면 바로 안 열릴 수 있어 다시 해 본다.
+  private async reopen() {
+    const { epoch } = this;
+    const stale = () => this.closed || this.epoch !== epoch;
+    this.hooks.onMic(false);
+    for (let left = REOPEN_TRIES; ; ) {
+      try {
+        const stream = await openMic(MIC);
+        if (stale()) return closeMic(stream);
+        await this.ctx.resume();
+        if (stale()) return closeMic(stream);
+        this.attach(stream);
+        this.cap.port.postMessage({ paused: false, epoch });
+        this.hooks.onMic(true);
+        return;
+      } catch (e) {
+        if (stale()) return;
+        if (document.hidden) await visible(this.signal);
+        else if ((e as Error).name !== 'NotAllowedError' && --left > 0) await new Promise((resolve) => setTimeout(resolve, REOPEN_WAIT_MS));
+        else return this.fail((e as Error).message);
+        if (stale()) return;
+      }
+    }
+  }
+
   // 재생 중에는 수음 자체를 쉰다. 직전에 워커로 보낸 프레임도 다시 듣기 시작할 때 섞지 않는다.
-  setPaused(paused: boolean) {
+  // release: 마이크까지 닫는다 (미디어로 재생, route.ts). 수집용 출력도 통화로 남지 않게 같이 재운다.
+  setPaused(paused: boolean, release = false) {
     if (this.closed || this.paused === paused) return;
     this.paused = paused;
-    this.cap.port.postMessage({ paused, epoch: ++this.epoch });
-    for (const track of this.stream.getAudioTracks()) track.enabled = !paused;
+    this.epoch++;
+    if (paused && release) {
+      this.detach();
+      void this.ctx.suspend().catch(() => {});
+    }
+    if (!paused && !this.stream) void this.reopen();
+    else this.cap.port.postMessage({ paused, epoch: this.epoch });
+    for (const track of this.stream?.getAudioTracks() ?? []) track.enabled = !paused;
     this.pending = 0;
     this.frames = [];
     this.preroll = [];
@@ -231,8 +302,7 @@ export class VoiceListener {
     this.closed = true;
     this.cap.port.postMessage({ close: true });
     this.cap.port.close();
-    this.source.disconnect();
-    this.stream.getTracks().forEach((t) => t.stop());
+    this.detach();
     this.detector?.terminate();
     this.resetStream();
     this.live?.attach();

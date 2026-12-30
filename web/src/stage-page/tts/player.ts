@@ -1,6 +1,7 @@
 // 스트리밍 PCM 재생 → 캐릭터 감독(AgentDirector)의 AudioPlayback. 조각이 오는 대로 한 AudioContext 시간축에 이어 붙여(빈틈 없이)
 // 예약하고, analyser 의 소리 크기(level)로 입 모양을 움직임. 다른 소리(파일·URL 등)는 원래 playAudio 로
 import { audioContext, playAudio, type AudioInput, type AudioPlayback, type AudioPlayerFactory } from '../../stage';
+import { mediaContext, outputSettings, playingMedia, startMedia } from '../../asr/route';
 import { SR } from './backend';
 
 /** AgentEvent.audio 로 넘기는 생성 중인 음성: float32 PCM 바이트 스트림 */
@@ -21,16 +22,35 @@ export interface PcmPlayback extends AudioPlayback {
   readonly underruns: number;
 }
 
+/** 소리 크기 보정: 키운 만큼 큰 소리가 깨지지 않게 리미터를 거친다. 1배면 그대로. */
+function outlet(ctx: AudioContext): AudioNode {
+  const { boost } = outputSettings();
+  if (boost === 1) return ctx.destination;
+  const gain = ctx.createGain();
+  gain.gain.value = boost;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -6;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.1;
+  gain.connect(limiter).connect(ctx.destination);
+  return gain;
+}
+
 export function playPcm(input: PcmInput): PcmPlayback {
-  const ctx = audioContext();
+  const media = playingMedia();
+  const ctx = media ? mediaContext() : audioContext();
   const gain = ctx.createGain();
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
-  gain.connect(analyser).connect(ctx.destination);
+  // 입 모양은 키우기 전 크기로 움직인다.
+  gain.connect(analyser).connect(outlet(ctx));
   const samples = new Float32Array(analyser.fftSize);
   const sources = new Set<AudioBufferSourceNode>();
   const reader = input.stream.getReader();
   let playHead = 0;
+  let audibleFrom = 0;
   let started = false;
   let finished = false;
   let underruns = 0;
@@ -58,7 +78,7 @@ export function playPcm(input: PcmInput): PcmPlayback {
   const push = (f32: Float32Array) => {
     if (!started) {
       started = true;
-      playHead = ctx.currentTime + (input.prebuffer ?? 0.12);
+      playHead = Math.max(ctx.currentTime + (input.prebuffer ?? 0.12), audibleFrom);
     } else if (playHead < ctx.currentTime) {
       underruns++;
       playHead = ctx.currentTime + 0.02;
@@ -78,8 +98,9 @@ export function playPcm(input: PcmInput): PcmPlayback {
     // 바이트 → float32. 4바이트 경계 밖으로 잘린 조각은 다음과 이어 붙임
     let carry = new Uint8Array(0);
     try {
-      await ctx.resume().catch(() => {});
-      for (;;) {
+      if (media) audibleFrom = await startMedia().catch(() => 0);
+      else await ctx.resume().catch(() => {});
+      while (!finished) {
         const { value, done: end } = await reader.read();
         if (end || finished) break;
         if (!value?.length) continue;

@@ -10,6 +10,7 @@ import { ReplyHistory, type Line } from './lines';
 import { mountMic, setPlayback, setReplying } from './mic';
 import { createNotifier } from './notify';
 import { pranaCharacter, pranaEmotion, pranaModel } from './prana';
+import { unlockMedia } from '../asr/route';
 import { TtsManager } from './tts/manager';
 import { mountTts } from './tts/panel';
 import { stagePlayer, type PcmInput } from './tts/player';
@@ -290,6 +291,7 @@ async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[] })
   if (result.interrupted && preview && !preview.stream.locked) await preview.stream.cancel().catch(() => {});
 }
 
+unlockMedia();
 mountTts($('tts'), tts, (text, audio) => void say({ text, emotion: null }, { preview: audio }));
 
 stopPlayback.addEventListener('click', () => {

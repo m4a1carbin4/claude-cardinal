@@ -1,6 +1,7 @@
 // 목소리 디자인 창: 기본 목소리 고르기(미리 듣기) / 두 목소리 섞기(slerp) / 내 음성 올리기·녹음(모노 44.1kHz, 30초까지)
 // + 조절값(말 빠르기·크기·샘플링·스티어링) + 시험 대사 → "저장"하면 카디널 서버 목소리 저장소에 (두 엔진 다 씀)
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { closeMic, openMic } from '../../asr/route';
 import { decodeToMono, getJson, slerp, wavBytes, SR, type Backend } from './backend';
 import type { TtsManager } from './manager';
 import { useTts } from './panel';
@@ -178,7 +179,7 @@ export function Designer({ tts, onClose, onTest }: { tts: TtsManager; onClose: (
     let stream: MediaStream;
     try {
       // 참고 음성은 목소리 그대로가 좋아서 에코 제거·자동 크기는 끔
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false } });
+      stream = await openMic({ echoCancellation: false, noiseSuppression: true, autoGainControl: false });
     } catch (e) {
       return setMsg(`마이크를 못 엶 (https·localhost 에서만): ${(e as Error).message}`);
     }
@@ -193,7 +194,7 @@ export function Designer({ tts, onClose, onTest }: { tts: TtsManager; onClose: (
     }, 250);
     rec.onstop = async () => {
       clearInterval(timer);
-      stream.getTracks().forEach((t) => t.stop());
+      closeMic(stream);
       setRecording(null);
       try {
         setClipFrom(await decodeToMono(new Blob(parts, { type: parts[0]?.type || 'audio/webm' }), MAX_CLIP_S), `녹음 ${new Date().toLocaleTimeString()}`);

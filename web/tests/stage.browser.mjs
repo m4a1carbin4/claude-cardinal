@@ -13,7 +13,7 @@ const dist = resolve(process.env.STAGE_DIST || 'dist');
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.html': 'text/html' };
 const sample = 'https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff/test_wavs/';
 
-async function openStage(t, { real, model }) {
+async function openStage(t, { real, model, output }) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     args: ['--autoplay-policy=no-user-gesture-required', '--disable-webgl', '--use-fake-device-for-media-stream'],
@@ -71,7 +71,7 @@ async function openStage(t, { real, model }) {
     return route.fulfill({ status: 404 });
   });
 
-  await page.addInitScript(({ real, sample, model }) => {
+  await page.addInitScript(({ real, sample, model, output }) => {
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (name, ...args) {
       if (name.includes('webgl')) throw new Error('Test without character assets');
@@ -80,6 +80,7 @@ async function openStage(t, { real, model }) {
     localStorage.setItem('cardinal.stage.voice', JSON.stringify({ mode: 'vad', smart: real, partial: real }));
     localStorage.setItem('cardinal.asr', JSON.stringify({ model, language: 'korean' }));
     localStorage.setItem('cardinal.stage.tts', 'host');
+    if (output) localStorage.setItem('cardinal.stage.output', JSON.stringify(output));
     window.sent = [];
     window.WebSocket = class {
       static OPEN = 1;
@@ -140,7 +141,7 @@ async function openStage(t, { real, model }) {
         });
       }
     };
-  }, { real, sample, model });
+  }, { real, sample, model, output });
 
   await page.goto(origin + '/stage');
   await page.waitForFunction(() => window.emit && window.tts?.enabled && window.stage?.agent);
@@ -234,6 +235,153 @@ test('Stage playback, microphone pause, local stop and whole-answer replay', { t
   }
   assert.deepEqual(errors, []);
   assert.ok(real ? external.every(({ method }) => method === 'GET') : !external.length);
+});
+
+test('media output closes the microphone before speaking and reopens it afterwards', { timeout: 45_000 }, async (t) => {
+  const { page, errors } = await openStage(t, { real: false, model: 'nemotron', output: { mode: 'media', boost: 2 } });
+  await page.evaluate(() => {
+    // 순서 기록: 마이크 열기·닫기, audioSession 값, AudioContext 켜기·끄기, 소리 시작
+    window.log = [];
+    const at = (what) => log.push({ what, t: performance.now() });
+    let type = 'auto';
+    Object.defineProperty(navigator, 'audioSession', { value: { get type() { return type; }, set type(v) { type = v; at('session ' + v); } } });
+    const sink = new AudioContext().createMediaStreamDestination();
+    window.fail = [];
+    window.tracks = [];
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (type === 'playback') throw new DOMException('session', 'InvalidStateError');
+      const name = fail.shift();
+      if (name) {
+        at('mic ' + name);
+        throw new DOMException(name, name);
+      }
+      at('mic open');
+      const stream = sink.stream.clone();
+      const track = stream.getAudioTracks()[0];
+      const stop = track.stop.bind(track);
+      track.stop = () => { if (track.readyState === 'live') at('mic stop'); stop(); };
+      tracks.push(track);
+      return stream;
+    };
+    // 재생 전용 컨텍스트는 latencyHint 'playback' 이라 버퍼가 더 큼
+    const name = (ctx) => (ctx.baseLatency > 0.015 ? 'media' : 'shared');
+    for (const method of ['resume', 'suspend']) {
+      const original = AudioContext.prototype[method];
+      AudioContext.prototype[method] = function () { at(method + ' ' + name(this)); return original.call(this); };
+    }
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when) {
+      at('sound ' + name(this.context));
+      log.at(-1).lead = when - this.context.currentTime;
+      log.at(-1).live = tracks.filter((x) => x.readyState === 'live').length;
+      return start.call(this, when);
+    };
+    let n = 0;
+    window.reply = (text) => emit({ type: 'message', channel: 'codex', message: { id: 'm' + n++, from: 'session', text, event_id: null, files: [] } });
+    emit({ type: 'hello', admins: {}, channels: [{ channel: 'codex', sessions: ['test'], connected: true }], history: {} });
+  });
+  const mic = page.locator('.mic-btn');
+  if (process.env.SHOTS) {
+    await page.locator('.tts-head').evaluate((el) => el.click());
+    await page.locator('.tts').evaluate((el) => { document.body.append(el); el.style.cssText = 'position:fixed;inset:0;z-index:99;background:#fff'; });
+    await page.screenshot({ path: resolve(process.env.SHOTS, 'output-settings.png') });
+    return;
+  }
+  const live = () => page.evaluate(() => tracks.filter((x) => x.readyState === 'live').length);
+  const reopened = () => page.waitForFunction(() => !stage.agent.busy && tracks.at(-1)?.readyState === 'live');
+  const flow = async () => {
+    const log = await page.evaluate(() => window.log.splice(0));
+    if (process.env.STAGE_DEBUG) console.log(log);
+    return log;
+  };
+  const order = (log, ...steps) => {
+    let from = -1;
+    for (const step of steps) {
+      const next = log.findIndex((x, i) => i > from && x.what === step);
+      assert.ok(next > from, `${step} 순서: ${log.map((x) => x.what).join(' → ')}`);
+      from = next;
+    }
+  };
+
+  await mic.click();
+  await page.locator('.mic-btn.listening').waitFor();
+  order(await flow(), 'session play-and-record', 'mic open');
+
+  // 두 줄 답변: 마이크를 닫고 → 미디어 → 소리. 줄 사이에는 다시 열지 않음
+  await page.evaluate(() => reply('첫 줄\n\n둘째 줄'));
+  await page.waitForFunction(() => log.some((x) => x.what.startsWith('sound')));
+  assert.equal(await live(), 0);
+  await reopened();
+  let log = await flow();
+  order(log, 'mic stop', 'session playback', 'resume media', 'sound media', 'suspend media', 'session play-and-record', 'mic open');
+  const sounds = log.filter((x) => x.what.startsWith('sound'));
+  assert.ok(sounds.length >= 2 && sounds.every((x) => x.what === 'sound media' && x.live === 0));
+  assert.equal(log.filter((x) => x.what === 'mic open').length, 1);
+  const time = (what) => log.find((x) => x.what === what).t;
+  assert.ok(time('session playback') - time('mic stop') >= 490);
+  assert.ok(sounds[0].t + sounds[0].lead * 1000 - time('resume media') >= 280);
+  await page.locator('.mic-btn.listening').waitFor();
+
+  // 다시 여는 데 한 번 실패해도 이어짐, 재생 중단으로도 돌아옴
+  await page.evaluate(() => { fail.push('NotReadableError'); reply('첫 줄'); });
+  await page.waitForFunction(() => log.some((x) => x.what.startsWith('sound')));
+  await page.locator('#stop-playback').click();
+  await reopened();
+  order(await flow(), 'mic stop', 'sound media', 'mic NotReadableError', 'mic open');
+
+  // 재생 중에 듣기를 켜면 끝날 때까지 마이크를 열지 않음
+  await page.locator('.mic-btn.listening').waitFor();
+  await mic.click();
+  assert.equal(await live(), 0);
+  await flow();
+  await page.evaluate(() => reply('첫 줄'));
+  await page.waitForFunction(() => log.some((x) => x.what.startsWith('sound')));
+  await mic.click();
+  await reopened();
+  order(await flow(), 'session playback', 'sound media', 'session play-and-record', 'mic open');
+
+  // 권한이 거부되면 되풀이해서 묻지 않고 끝냄
+  await page.locator('.mic-btn.listening').waitFor();
+  await page.evaluate(() => { fail.push('NotAllowedError'); reply('둘째 줄'); });
+  await page.getByText('음성 입력 중단', { exact: false }).waitFor();
+  log = await flow();
+  assert.equal(log.filter((x) => x.what.startsWith('mic Not')).length, 1);
+  assert.equal(await live(), 0);
+  assert.equal(await page.evaluate(() => navigator.audioSession.type), 'auto');
+
+  // 누르는 동안: 떼도 열려 있던 마이크를 재생 때 닫고, 다음에 누를 때까지 열지 않음
+  const settings = page.getByTitle('음성 입력 설정');
+  await settings.click();
+  await page.getByRole('radio', { name: '누르는 동안', exact: true }).click();
+  await mic.dispatchEvent('pointerdown');
+  await page.locator('.mic-btn.recording').waitFor();
+  await mic.dispatchEvent('pointerup');
+  assert.equal(await live(), 1);
+  await flow();
+  await page.evaluate(() => reply('첫 줄'));
+  await page.waitForFunction(() => log.some((x) => x.what.startsWith('sound')));
+  await page.waitForFunction(() => !stage.agent.busy);
+  await page.waitForTimeout(500);
+  log = await flow();
+  order(log, 'mic stop', 'session playback', 'sound media', 'session auto');
+  assert.ok(!log.some((x) => x.what === 'mic open'));
+  await page.getByRole('radio', { name: '계속 듣기', exact: true }).click();
+  await settings.click();
+
+  // 기존 방식으로 바꾸면 마이크를 닫지 않고 쉬기만 함
+  await page.locator('.tts-head').evaluate((el) => el.click());
+  await page.locator('[aria-label="소리 출력"] button', { hasText: '기존' }).evaluate((el) => el.click());
+  await mic.click();
+  await page.locator('.mic-btn.listening').waitFor();
+  await flow();
+  await page.evaluate(() => reply('첫 줄'));
+  await page.waitForFunction(() => log.some((x) => x.what.startsWith('sound')));
+  assert.deepEqual(await page.evaluate(() => [tracks.at(-1).readyState, tracks.at(-1).enabled]), ['live', false]);
+  await page.waitForFunction(() => !stage.agent.busy && tracks.at(-1).enabled);
+  log = await flow();
+  assert.ok(log.some((x) => x.what === 'sound shared'));
+  assert.ok(!log.some((x) => /^(session|mic)/.test(x.what)));
+  assert.deepEqual(errors, []);
 });
 
 test('switching between Nemotron and TinyASR, live and final-only, and language packs', { timeout: 45_000 }, async (t) => {

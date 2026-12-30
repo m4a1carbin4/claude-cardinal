@@ -1,5 +1,6 @@
 // 음성 입력: 마이크 녹음 + 단일/최종 전사. 워커는 페이지에 하나만 두고 세션 화면들이 같이 씀
 import { type AsrDevice, type AsrModelKey, type FromWorker, defaultAsrLanguage, modelOf, packOf } from './models';
+import { closeMic, openMic } from './route';
 
 export interface AsrStatus {
   device?: AsrDevice;
@@ -147,10 +148,8 @@ export interface Recording {
 }
 
 export async function startRecording(): Promise<Recording> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-  });
-  const release = () => stream.getTracks().forEach((t) => t.stop());
+  const stream = await openMic({ channelCount: 1, echoCancellation: true, noiseSuppression: true });
+  const release = () => closeMic(stream);
   const chunks: Blob[] = [];
   let rec: MediaRecorder;
   let stopped: Promise<void>;
