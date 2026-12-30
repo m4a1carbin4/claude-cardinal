@@ -82,11 +82,15 @@ When an installed PWA (`display-mode: standalone/fullscreen/minimal-ui`, iOS Hom
 - **Virtual keyboard viewport sync**: combines `interactive-widget=resizes-content` with `window.visualViewport` height/offset tracking so on Android Chrome, iOS Safari, and PWAs the layout and tmux terminal rows resize cleanly above the on-screen keyboard.
 - **Bottom key-binding bar (directly above the mobile keyboard)**: docked at the bottom of the terminal without stealing focus from xterm's input (so tapping keys never dismisses the mobile keyboard). Can be toggled with the `키바` button in the terminal status row (remembered per browser) and is hidden in spectator (`readonly`) mode.
   - Primary row: `Esc`, `Tab`, `S-Tab` (Shift+Tab), sticky one-shot `Ctrl` / `Alt` modifiers (applied to the next soft-keyboard or key-bar input), press-and-hold repeatable `↑ ↓ ← →`, `^C`, `↵` (Enter), `⋯` (expand extra keys), and `⌨` (show/hide mobile keyboard).
-  - Extra drawer (`⋯`): common Ctrl shortcuts (`^D`, `^Z`, `^L`, `^R`, `^O`, `^U`, `^W`, `^A`, `^E`), navigation & tmux (`Home`, `End`, `PgUp`, `PgDn`, `^B`, `tmux 스크롤`), hard-to-reach symbols (`/ - | ~ \` \ [ ] { }`), `붙여넣기` (clipboard paste with bracketed-paste support), and terminal font zoom `A-` / `A+` (10–18px, remembered per browser).
+  - Extra drawer (`⋯`): common Ctrl shortcuts (`^D`, `^Z`, `^L`, `^R`, `^O`, `^U`, `^W`, `^A`, `^E`), navigation & tmux (`Home`, `End`, `PgUp`, `PgDn`, `^B`, `tmux 스크롤`), hard-to-reach symbols (`/ - | ~ \` \ [ ] { }`), `복사` (copy the selection, or pick from the screen text), `붙여넣기` (clipboard paste with bracketed-paste support; opens a text box when the clipboard can't be read), and terminal font zoom `A-` / `A+` (10–18px, remembered per browser).
 - **Mobile tmux touch-scroll sync**: vertical touch dragging (with momentum/inertia) on the terminal prevents browser pull-to-refresh and synchronizes scrolling with tmux:
   - When tmux `mouse` is `on` or an inner TUI app (Claude Code, agy, codex, vim, etc.) enables mouse tracking: dispatches synthetic `WheelEvent`s to xterm.js so it sends the exact SGR/X10 wheel escape sequences just like a desktop mouse wheel.
   - Normal buffer: scrolls xterm.js locally (`scrollLines`).
   - Default tmux alternate screen with mouse tracking off: dragging down to scroll up automatically enters tmux copy-mode (`Ctrl+B [`) and scrolls line-by-line via `C-Up`/`C-Down`, displaying a live `스크롤 [offset/total] ✕` badge in the status row. Scrolling back down past `[0/N]` exits copy-mode automatically with `q` (mirroring `copy-mode -e`); you can also enter or exit manually via the status-bar button.
+
+### Terminal clipboard
+
+Text copied in tmux (copy-mode, OSC 52 from apps) lands in this device's clipboard and the status row shows `복사됨`. If the browser blocks it, a `눌러서 복사` (tap to copy) button appears. Works on desktop and mobile, except in spectator mode. Automatic copy and direct reads by the key bar's `붙여넣기` work best on HTTPS (or localhost); plain http falls back to the button and a text box. Behaviour and limits: [Web terminal → Clipboard](web-terminal.en.md#clipboard).
 
 ### Session list
 
@@ -194,6 +198,7 @@ If the server runs with `CARDINAL_TOKEN`, open the page once with `?token=…` (
 | `web/src/components/SessionView.tsx` | session detail, session info, tabs (per backend; terminal loaded on demand), interrupt / restart |
 | `web/src/components/SessionPanels.tsx` | Screen / Send / Result / Hook events / Routes |
 | `web/src/components/TerminalView.tsx` | xterm.js + `/ws/term`, mobile touch-scroll sync |
+| `web/src/clipboard.ts`, `web/src/components/TerminalClipboard.tsx` | terminal clipboard: OSC 52 parsing, copy/paste with fallbacks, copy/paste dialogs |
 | `web/src/components/MobileKeyBar.tsx`, `web/src/mobile.ts` | PWA/mobile detection, VisualViewport sync, bottom terminal key-binding bar |
 | `web/src/components/DrivePanel.tsx`, `AttachBar.tsx` | webdrive explorer·editor, request attachments |
 | `web/src/components/BusPanel.tsx` | session channel (session-to-session messages, delivery status, session/thread filters, live) |
