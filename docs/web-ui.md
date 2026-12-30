@@ -93,11 +93,15 @@ PWA 설치(`display-mode: standalone/fullscreen/minimal-ui`, iOS 홈 화면 앱)
 - **가상 키보드 뷰포트 동기화**: `interactive-widget=resizes-content` 와 `window.visualViewport` 높이·오프셋 추적을 함께 써서 Android Chrome·iOS Safari·PWA 어느 쪽에서든 모바일 키보드가 열리면 화면과 터미널(tmux 행 수)이 키보드 바로 위까지만 차지하도록 자동 조절됨.
 - **하단 키 바인딩 메뉴 (모바일 키보드 바로 위)**: 터미널 하단에 고정되며, 버튼을 눌러도 포커스가 빠지지 않아 모바일 키보드가 닫히지 않음. 상단 상태 줄의 `키바` 버튼으로 숨기거나 다시 열 수 있음(이 브라우저에만 기억). 관전 모드(`readonly`)에서는 숨김.
   - 기본 줄: `Esc`, `Tab`, `S-Tab`(Shift+Tab, 모드 전환), `Ctrl` / `Alt`(한 번 누르면 무장되어 다음 모바일 키보드·키바 입력에 조합 적용), `↑ ↓ ← →`(길게 눌러 연속 입력), `^C`, `↵`(Enter), `⋯`(추가 키 펼치기), `⌨`(모바일 키보드 열기/닫기).
-  - 추가 줄(`⋯`): 자주 쓰는 제어키(`^D`, `^Z`, `^L`, `^R`, `^O`, `^U`, `^W`, `^A`, `^E`), 탐색·tmux(`Home`, `End`, `PgUp`, `PgDn`, `^B`, `tmux 스크롤`), 기호(`/ - | ~ \` \ [ ] { }`), `붙여넣기`(bracketed paste 지원), 터미널 글자 크기 `A-` / `A+`(10~18px, 이 브라우저에 기억).
+  - 추가 줄(`⋯`): 자주 쓰는 제어키(`^D`, `^Z`, `^L`, `^R`, `^O`, `^U`, `^W`, `^A`, `^E`), 탐색·tmux(`Home`, `End`, `PgUp`, `PgDn`, `^B`, `tmux 스크롤`), 기호(`/ - | ~ \` \ [ ] { }`), `복사`(선택 영역, 없으면 화면 텍스트 창에서 고르기), `붙여넣기`(bracketed paste 지원, 클립보드를 못 읽으면 입력창), 터미널 글자 크기 `A-` / `A+`(10~18px, 이 브라우저에 기억).
 - **tmux 모바일 터치 스크롤 동기화**: 터미널 화면을 세로로 드래그(관성 스크롤 포함)하면 브라우저 당겨서 새로고침 대신 tmux 화면 스크롤로 동기화됨.
   - tmux `mouse on` 이거나 Claude Code / agy / codex / vim 등 내부 앱이 마우스 추적을 켠 상태: 합성 `WheelEvent` 를 xterm.js 로 전달해 데스크톱 마우스 휠과 동일한 SGR/X10 휠 시퀀스로 스크롤.
   - 일반 버퍼: xterm.js 로컬 스크롤(`scrollLines`).
   - 마우스 추적이 꺼진 기본 tmux 대체 화면: 위로 스크롤(손가락 아래로 드래그) 시 tmux copy-mode(`Ctrl+B [`)로 자동 진입해 `C-Up`/`C-Down` 으로 1줄씩 즉시 스크롤하며, 상단에 `스크롤 [현재/전체] ✕` 배지를 표시. 맨 아래(`[0/N]`)까지 내리면 `q` 로 자동 복귀하며 상단 배지·`스크롤` 버튼으로 수동 진입/종료도 가능.
+
+### 터미널 클립보드
+
+tmux 에서 복사한 것(copy-mode, 앱의 OSC 52)이 이 기기 클립보드로 들어오고 상태 줄에 `복사됨` 이 뜸. 브라우저가 막으면 `눌러서 복사` 버튼. 데스크톱·모바일 공통이고 관전 모드는 제외. 자동 복사와 키바 `붙여넣기` 의 바로 읽기는 HTTPS(또는 localhost)에서 가장 잘 되고, 일반 http 에서는 버튼·입력창으로 대신함. 동작과 한계는 [웹 터미널 → 클립보드](web-terminal.md#클립보드).
 
 ### 세션 목록
 
@@ -205,6 +209,7 @@ SDK 세션 상세는 탭이 다름: **대화 · 보내기 · 결과 · 훅 이�
 | `web/src/components/SessionView.tsx` | 세션 상세, 세션 정보, 탭 (백엔드마다 다름, 터미널은 필요할 때만 불러옴), 중단·다시 시작 |
 | `web/src/components/SessionPanels.tsx` | 화면 / 보내기 / 결과 / 훅 이벤트 / 라우트 |
 | `web/src/components/TerminalView.tsx` | xterm.js + `/ws/term`, 모바일 터치 스크롤 동기화 |
+| `web/src/clipboard.ts`, `web/src/components/TerminalClipboard.tsx` | 터미널 클립보드: OSC 52 해석, 복사·붙여넣기와 폴백, 복사/붙여넣기 창 |
 | `web/src/components/MobileKeyBar.tsx`, `web/src/mobile.ts` | PWA/모바일 감지, VisualViewport 동기화, 터미널 하단 키 바인딩 메뉴 |
 | `web/src/components/DrivePanel.tsx`, `AttachBar.tsx` | 웹드라이브 탐색기·편집기, 요청 첨부 |
 | `web/src/components/BusPanel.tsx` | 세션 채널 (세션끼리 메시지, 전달 상태, 세션·스레드 필터, 실시간) |

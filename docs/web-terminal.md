@@ -104,7 +104,7 @@ ws.binaryType = 'arraybuffer';
 
 cols/rows를 쿼리로 같이 보내는 이유: 처음부터 맞는 크기로 pty를 만들어야 tmux가 첫 화면을 제대로 된 크기로 그림.
 
-서버 (`server/cardinal_server/terminal.py:18-42`, 웹소켓 라우트는 `app.py`의 `ws_term`):
+서버 (`server/cardinal_server/terminal.py:51-81`, 웹소켓 라우트는 `app.py`의 `ws_term`):
 
 ```python
 args = ["tmux", "attach-session", "-t", f"={tmux_name}"]
@@ -137,7 +137,7 @@ tmux 클라이언트는 화면 전체가 아니라 바뀐 칸만 다시 그림. 
 브라우저에서 키 누름
  → xterm.js onData(d)  (d = 터미널식 바이트, 예: "\x1b[A")
  → ws.send(JSON {t:'i', d})
- → 서버 os.write(pty fd, d)  (attach pty master에 씀)
+ → 서버 _write_all(pty fd, d)  (attach pty master에 씀)
  → tmux 클라이언트 stdin
  → tmux 서버가 해당 pane으로 전달
  → claude stdin
@@ -159,8 +159,56 @@ tmux 단축키(`Ctrl+B` 등)도 똑같이 흘러가니까 웹에서도 tmux 조�
 
 ### 6. 끊기
 
-- 브라우저 탭 닫음 / 다른 세션 클릭 → 웹소켓 닫힘 → 서버 `proc.terminate()` (`terminal.py:69`) → tmux 클라이언트 종료 = **detach**. tmux 서버랑 claude는 그대로 돌아감.
-- 반대로 tmux 쪽이 끊기면 (세션 kill 등) → pty 읽기가 EOF → 웹소켓 닫힘 (`terminal.py:42`) → 브라우저에 "연결 끊김" 표시.
+- 브라우저 탭 닫음 / 다른 세션 클릭 → 웹소켓 닫힘 → 서버 `proc.terminate()` (`terminal.py:108`) → tmux 클라이언트 종료 = **detach**. tmux 서버랑 claude는 그대로 돌아감.
+- 반대로 tmux 쪽이 끊기면 (세션 kill 등) → pty 읽기가 EOF → 웹소켓 닫힘 (`terminal.py:81`) → 브라우저에 "연결 끊김" 표시.
+
+## 클립보드
+
+tmux 는 서버 기계에서 돌고 브라우저는 다른 기기(폰 등)일 수 있어서, 둘의 클립보드는 원래 따로임. 터미널 표준인 OSC 52 와 브라우저 클립보드 API 로 이어 줌 (`web/src/clipboard.ts`).
+
+### 복사: tmux → 이 기기
+
+```
+tmux copy-mode 복사 / tmux load-buffer -w / 앱이 낸 OSC 52
+ → tmux 클라이언트가 ESC ] 52 ; c ; <base64> 출력 → 웹소켓 → xterm.js OSC 핸들러
+ → navigator.clipboard.writeText → 안 되면 textarea + execCommand('copy')
+ → 그래도 막히면 상태 줄에 "눌러서 복사" 버튼
+```
+
+- 성공하면 상태 줄에 `복사됨 (N자)`.
+- **"눌러서 복사"**: 창에 포커스가 없거나, 브라우저가 사용자 동작을 요구할 때(http 접속, iOS Safari 등) 뜸. 누르면 그 텍스트를 복사함.
+- OSC 52 **읽기 요청(`?`)에는 대답하지 않음**. 터미널 안 프로그램이 기기 클립보드를 훔쳐볼 수 없게. 1MB 를 넘는 복사도 버리고 알림만 띄움.
+- tmux 는 그 화면을 보는 모든 클라이언트에 OSC 52 를 보냄. 관전 모드는 무시함.
+- 반대로 말하면 관전이 아닌 탭에서는 **터미널 안 프로그램이 기기 클립보드를 덮어쓸 수 있음** (OSC 52 를 켠 터미널 앱과 같음).
+- tmux 옵션 `set-clipboard`: 기본값 `external` 은 tmux 자체 복사만 내보내고 앱이 낸 OSC 52 는 버림. 그래서 웹 터미널이 붙을 때(관전 제외) 값이 `external` 이면 `on` 으로 올림 (`terminal.py` 의 `_enable_clipboard`). 세션별 옵션이 없어 **같은 tmux 서버의 다른 세션에도 적용**되고 tmux 서버가 꺼질 때까지 유지됨. `off` 로 꺼 둔 건 안 바꾸고, `~/.tmux.conf` 는 안 건드림.
+- 데스크톱에서 마우스로 끌어 선택하고 `Cmd+C` 하는 건 xterm.js 기본 기능.
+
+### 복사: 모바일
+
+터치로는 xterm 화면을 선택할 수 없어서 키바 `⋯` → `복사` 를 씀. 선택 영역이 있으면 바로 복사하고, 없으면 지금 화면 텍스트를 창에 띄움. 기기의 길게 누르기로 골라 `복사`, 고르지 않으면 전체.
+
+한계: 지금 보이는 화면만 (지난 출력은 스크롤해서 띄운 뒤 복사하거나 "화면" 탭). tmux 가 줄을 나눠 그리면 긴 줄이 끊겨 나올 수 있고, pane 을 나눴으면 옆 pane 글자와 상태 줄도 섞임.
+
+### 붙여넣기: 이 기기 → tmux
+
+- 데스크톱 `Cmd/Ctrl+V` 는 xterm.js 가 처리. http 에서도 됨.
+- 키바 `붙여넣기` 는 `navigator.clipboard.readText`. 못 읽으면(http 접속, 권한 거부) 입력창을 띄움 → 거기에 붙여넣고 `터미널로 보내기`.
+- 앱이 bracketed paste 를 켰으면 감싸서 보냄. 이때 본문의 ESC 는 빼서, 붙여넣은 글이 끝 표시(`ESC[201~`)를 흉내 내 명령을 실행하지 못하게 함.
+- 큰 입력은 16,000바이트씩 글자 경계에서 나눠 보냄. 서버는 pty 가 받을 수 있을 때까지 기다리며 전부 씀 (`_write_all`. pty 버퍼는 macOS 에서 약 1KB 라, 예전엔 긴 붙여넣기의 뒷부분이 사라졌음).
+- 텍스트만 됨. 이미지는 보내기 탭·드라이브로.
+
+### HTTPS 가 필요한 것
+
+클립보드 API 는 HTTPS 나 localhost 에서만 있음.
+
+| | HTTPS / localhost | 일반 http (LAN IP 등) |
+| --- | --- | --- |
+| tmux → 기기 복사 | 자동 (막히면 버튼) | 키 입력 직후면 자동, 아니면 "눌러서 복사" |
+| 키바 복사 | 됨 | 됨 (execCommand) |
+| 키바 붙여넣기 | 바로 (처음에 권한 물음) | 입력창에 붙여넣고 보내기 |
+| 데스크톱 `Cmd/Ctrl+V` | 됨 | 됨 |
+
+폰에서 HTTPS 로 열려면 `tailscale serve` 같은 걸 앞에 두면 됨. 카디널이 설정해 주지는 않음.
 
 ## 자주 헷갈리는 것
 

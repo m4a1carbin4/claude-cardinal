@@ -336,6 +336,10 @@ td.clip { max-width: 520px; overflow: hidden; text-overflow: ellipsis; }
 .term { flex: 1; min-height: 0; padding: 4px 8px 8px; overflow: hidden; }
 .term-wrap.mobile-term .term { overscroll-behavior: contain; touch-action: pan-x; }
 
+/* 복사·붙여넣기 창: 모바일 키보드에 가리지 않게 위쪽에 붙임 */
+.modal-back.term-clip { place-items: start center; }
+.term-clip-text { width: 100%; font: 16px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre; overflow: auto; user-select: text; -webkit-user-select: text; }
+
 /* 모바일 / PWA 터미널 하단 키 바인딩 메뉴 (가상 키보드 바로 위) */
 .term-keybar {
   flex: none;
