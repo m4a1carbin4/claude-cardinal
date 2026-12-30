@@ -36,7 +36,7 @@ test('automatic output prefers media on phones and tablets only', async () => {
   ];
   for (const [env, expected] of cases) assert.equal((await load(env)).route.mediaFirst(), expected, JSON.stringify(env));
   const { route } = await load({ saved: { mode: 'x', boost: 99 } });
-  assert.deepEqual(route.outputSettings(), { mode: 'auto', boost: 1 });
+  assert.deepEqual(route.outputSettings(), { mode: 'auto', boost: 1, cue: true });
 });
 
 test('media playback waits for the microphone, leads with silence and keeps its route for the whole reply', async () => {

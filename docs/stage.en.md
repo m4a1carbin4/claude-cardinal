@@ -182,6 +182,28 @@ Media first (`web/src/asr/route.ts`) stops the track and suspends the capture Au
 
 Limits: a web page cannot choose A2DP or HFP directly. **While listening** the phone is still in call mode, so music from other apps may stop or sound muffled. Switching time depends on the car and phone, and words spoken before the button returns to `🎧 듣는 중` are lost. Not yet verified on a real phone or Bluetooth device.
 
+### Send cue
+
+A short two-note chime (0.24 s) plays **the moment voice input is sent**, so you know without looking. It is synthesized with Web Audio and follows `소리 크기`. Turn it off with `말이 전송되면 확인음` in the `🔊` row (on by default, `cue` in `cardinal.stage.output`).
+
+| Situation | Sound |
+| --- | --- |
+| Final transcript sent to the server (any mode, any engine) | Two rising notes |
+| Button or push-to-talk: too short, nothing recognised | One low note |
+| Recognition error, server disconnected, microphone lost while listening | One low note |
+| Hands-free: empty result, noise phrase, name not called | None (coughs and noise would keep triggering it) |
+| Cancelled by you, button mode without auto-send, typed messages | None |
+
+A later `전달 실패` (delivery to the session failed) is not signalled by sound.
+
+**Not recognising itself** (`stage-page/cue.ts`): gate capture → sound → device latency (0.1–0.5 s) plus a 240 ms echo tail → resume. That is about 0.6 s, and words spoken in it are lost. The microphone stays open; the AudioWorklet just drops frames. If you are already speaking again when the result arrives, the cue waits for that utterance to end. Pressing 🎤 during the cue cuts it and listens at once.
+
+**Which output** (`cueOutput` in `route.ts`): whatever route is already open, never a switch.
+
+- Microphone open (hands-free, push-to-talk): the capture output, so call quality over Bluetooth. Media would require closing the microphone, losing nearly a second of listening and adding another call↔media switch before the reply
+- Microphone closed (button mode): the reply's route. With media first that is the playback-only context with 0.3 s of leading silence
+- During a reply: that reply's output. A cue still sounding when a reply starts or ends is dropped. Replies keep their own leading silence, so their first syllable is unaffected
+
 ## Expressions
 
 Named by showing each one. The admin prompt has the same list.
@@ -256,6 +278,7 @@ As a channel (isolated server + headless Chromium with fake sessions, so **a rea
 
 From earlier versions (voice is unchanged, so these still apply):
 
+- Send cue: headless Chromium with all output looped back into the fake microphone confirmed that it plays after sending and is not recognised (without the gate it is sent as another message). Deferral while speaking, overlap with replies, the low note, the switch and media output in button mode were also checked. Voice detection and recognition were simulated. **Loudness and latency on a real phone and Bluetooth need a listen.**
 - Audio output: headless Chromium with a fake microphone and `audioSession` checked the media-first order, no reopening between lines, stop, retry, denied permission, push-to-talk and the previous mode. **Whether the sound really moves to A2DP needs a phone.**
 - Headless Chromium with a simulated microphone preserved a roughly 0.95 s pause inside one Korean sentence and split two separate utterances. Playback ignored speech and noise. Local stop, delayed paragraphs, replay, mic resumption, push-to-talk and button mode were also exercised. Actual phones and noisy rooms still need hardware testing.
 - Wake word: fed no-name sentence → name alone → no-name request → the first was dropped ("이름을 안 불러서 안 보냄"), the name alone made Arona answer "네, 선생님! 말씀하세요.", the following "지금 몇 시인지 알려줘" was sent without the name and the reply came out as bubbles. 8 s after the reply ended it went back to `💤 대기`. Name matching checked separately on 13 sentences ("아론아 …", "아로나야 …", "헤이 아로나, …", "아 로나 …" accepted; "아니야 …", "아라 …", "Corona …" rejected)

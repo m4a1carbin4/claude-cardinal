@@ -562,13 +562,11 @@ form.addEventListener('submit', (e) => {
 });
 // 음성 입력: 바로 보내기(누르는 동안·계속 듣기는 늘, 버튼은 설정 따라)면 보내고, 아니면 입력창에 이어 붙임
 mountMic($('mic'), (text, send) => {
-  if (send) {
-    sendText(text);
-    return;
-  }
+  if (send) return sendText(text);
   input.value = input.value.trim() ? `${input.value.trimEnd()} ${text}` : text;
   fitInput();
   input.focus();
+  return false;
 }, () => {
   // 호출어: 이름만 불렀을 때 대답 (세션에는 안 보냄)
   const list = PROFILES[activeAgent].wakeReplies;

@@ -13,7 +13,7 @@ const dist = resolve(process.env.STAGE_DIST || 'dist');
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.html': 'text/html' };
 const sample = 'https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/84fd200583460a3adb7f68b8dd6a740359a775ff/test_wavs/';
 
-async function openStage(t, { real, model, output }) {
+async function openStage(t, { real, model, output, asr, fakeVad }) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     args: ['--autoplay-policy=no-user-gesture-required', '--disable-webgl', '--use-fake-device-for-media-stream'],
@@ -62,30 +62,37 @@ async function openStage(t, { real, model, output }) {
       const samples = Float32Array.from({ length: seconds * 44100 }, (_, i) => Math.sin(i * 0.06) * 0.08);
       return route.fulfill({ body: Buffer.from(samples.buffer), contentType: 'application/octet-stream' });
     }
+    if (fakeVad && /^\/assets\/vad\.worker-.*\.js$/.test(path)) {
+      // 소리가 있으면 모두 말로 본다. 확인음이 마이크로 새면 반드시 걸리게.
+      return route.fulfill({ contentType: 'text/javascript', body:
+        "onmessage=({data:{mic,epoch}})=>{let s=0;for(const v of mic)s+=v*v;postMessage({type:'frame',mic,epoch,probability:s/mic.length>1e-4?1:0,canStart:true})};postMessage({type:'ready'})" });
+    }
     if (!real && /^\/assets\/worker-.*\.js$/.test(path)) {
       // 기본 테스트는 실제 Silero와 마이크를 쓰되 음성 모델 수백 MB는 받지 않는다.
       return route.fulfill({ contentType: 'text/javascript', body:
-        "onmessage=({data})=>{if(data.type==='load')postMessage({type:'ready',model:data.model,cpu:data.cpu,device:'wasm',pack:data.model==='tinyasr'?({korean:'ko',japanese:'ja'})[data.language]||'auto':''});else if(data.type==='stream-chunk')postMessage({type:'partial',streamId:data.streamId,text:'실시간 표시'});else if(data.type==='transcribe'||data.type==='stream-finish')postMessage({type:'result',id:data.id,text:'unexpected',ms:0});}" });
+        // 'hold' 채널로 인식 결과를 붙잡아 두거나 바꿀 수 있다
+        "let hold=false,text='unexpected',held=[];const post=(m)=>hold?held.push(m):postMessage({...m,text});new BroadcastChannel('hold').onmessage=({data})=>{({hold,text}=data);if(!hold)held.splice(0).forEach(post)};" +
+        "onmessage=({data})=>{if(data.type==='load')postMessage({type:'ready',model:data.model,cpu:data.cpu,device:'wasm',pack:data.model==='tinyasr'?({korean:'ko',japanese:'ja'})[data.language]||'auto':''});else if(data.type==='stream-chunk')postMessage({type:'partial',streamId:data.streamId,text:'실시간 표시'});else if(data.type==='transcribe'||data.type==='stream-finish')post({type:'result',id:data.id,ms:0});}" });
     }
     if (path.startsWith('/assets/')) return route.continue();
     return route.fulfill({ status: 404 });
   });
 
-  await page.addInitScript(({ real, sample, model, output }) => {
+  await page.addInitScript(({ real, sample, model, output, asr }) => {
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (name, ...args) {
       if (name.includes('webgl')) throw new Error('Test without character assets');
       return getContext.call(this, name, ...args);
     };
     localStorage.setItem('cardinal.stage.voice', JSON.stringify({ mode: 'vad', smart: real, partial: real }));
-    localStorage.setItem('cardinal.asr', JSON.stringify({ model, language: 'korean' }));
+    localStorage.setItem('cardinal.asr', JSON.stringify({ model, language: 'korean', ...asr }));
     localStorage.setItem('cardinal.stage.tts', 'host');
     if (output) localStorage.setItem('cardinal.stage.output', JSON.stringify(output));
     window.sent = [];
     window.WebSocket = class {
       static OPEN = 1;
       readyState = 1;
-      constructor() { window.emit = (data) => this.onmessage({ data: JSON.stringify(data) }); }
+      constructor() { window.sock = this; window.emit = (data) => this.onmessage({ data: JSON.stringify(data) }); }
       send(body) { window.sent.push(JSON.parse(body)); }
     };
     const audio = new AudioContext();
@@ -141,7 +148,7 @@ async function openStage(t, { real, model, output }) {
         });
       }
     };
-  }, { real, sample, model, output });
+  }, { real, sample, model, output, asr });
 
   await page.goto(origin + '/stage');
   await page.waitForFunction(() => window.emit && window.tts?.enabled && window.stage?.agent);
@@ -441,4 +448,218 @@ test('switching between Nemotron and TinyASR, live and final-only, and language 
   assert.equal(await final.getAttribute('aria-checked'), 'true'); // 고른 방식을 기억
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
+});
+
+// 확인음 검사 준비: 스피커로 나가는 소리를 모두 가짜 마이크로 되먹이고, 소리·수음 멈춤·마이크 여닫기를 순서대로 기록
+async function watchCues(page) {
+  await page.evaluate(() => {
+    window.log = [];
+    const at = (what, more) => log.push({ what, t: performance.now(), ...more });
+    const air = new AudioContext();
+    void air.resume();
+    const room = air.createMediaStreamDestination();
+    const meter = air.createAnalyser();
+    window.heard = () => {
+      const x = new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(x);
+      return Math.max(...x);
+    };
+    window.tracks = [];
+    navigator.mediaDevices.getUserMedia = async () => {
+      at('mic open');
+      const stream = room.stream.clone();
+      const [track] = stream.getAudioTracks();
+      const stop = track.stop.bind(track);
+      track.stop = () => { if (track.readyState === 'live') at('mic stop'); stop(); };
+      tracks.push(track);
+      return stream;
+    };
+    const { connect } = AudioNode.prototype;
+    const echoes = new Map();
+    AudioNode.prototype.connect = function (to, ...rest) {
+      if (to === this.context.destination && this.context !== air) {
+        let echo = echoes.get(this.context);
+        if (!echo) {
+          echo = this.context.createMediaStreamDestination();
+          const back = air.createMediaStreamSource(echo.stream);
+          connect.call(back, room);
+          connect.call(back, meter);
+          echoes.set(this.context, echo);
+        }
+        connect.call(this, echo);
+      }
+      return connect.call(this, to, ...rest);
+    };
+    window.speak = async (seconds) => {
+      const osc = air.createOscillator();
+      const gain = air.createGain();
+      gain.gain.value = 0.2;
+      osc.frequency.value = 200;
+      osc.connect(gain);
+      connect.call(gain, room);
+      osc.start();
+      osc.stop(air.currentTime + seconds);
+      at('speak');
+      await new Promise((resolve) => { osc.onended = resolve; });
+      at('spoken');
+    };
+    const name = (ctx) => (ctx.baseLatency > 0.015 ? 'media' : 'shared');
+    const { start } = OscillatorNode.prototype;
+    OscillatorNode.prototype.start = function (when) {
+      if (this.context !== air) at(`tone ${this.frequency.value} ${name(this.context)}`, { lead: when - this.context.currentTime });
+      return start.call(this, when);
+    };
+    const { postMessage } = MessagePort.prototype;
+    MessagePort.prototype.postMessage = function (m, ...rest) {
+      if (typeof m?.paused === 'boolean') at(m.paused ? 'deaf' : 'hear');
+      return postMessage.call(this, m, ...rest);
+    };
+    const hold = new BroadcastChannel('hold');
+    window.asr = (state) => hold.postMessage({ hold: false, text: 'unexpected', ...state });
+    let n = 0;
+    window.reply = (text) => emit({ type: 'message', channel: 'codex', message: { id: 'c' + n++, from: 'session', text, event_id: null, files: [] } });
+    emit({ type: 'hello', admins: {}, channels: [{ channel: 'codex', sessions: ['test'], connected: true }], history: {} });
+  });
+  return {
+    count: () => page.evaluate(() => sent.length),
+    sent: (n) => page.waitForFunction((n) => sent.length === n, n),
+    until: (what) => page.waitForFunction((what) => log.some((x) => x.what.startsWith(what)), what),
+    take: () => page.evaluate(() => log.splice(0)),
+  };
+}
+const steps = (log) => log.map((x) => x.what);
+
+test('hands-free: the sent cue plays with the microphone gated and is never recognised', { timeout: 60_000 }, async (t) => {
+  const { page, errors } = await openStage(t, { real: false, model: 'nemotron', output: { mode: 'media' }, fakeVad: true });
+  const cue = await watchCues(page);
+  const mic = page.locator('.mic-btn');
+  const CHIME = ['deaf', 'tone 784 shared', 'tone 1175 shared'];
+  await mic.click();
+  await page.locator('.mic-btn.listening').waitFor();
+  await cue.take();
+
+  await page.evaluate(() => speak(0.8));
+  await cue.until('tone');
+  assert.equal(await cue.count(), 1); // 이미 전송된 뒤에 울림
+  await page.waitForFunction(() => heard() > 0.05); // 확인음이 정말 마이크까지 옴
+  await cue.until('hear');
+  await page.waitForTimeout(2200); // 새어 들어갔다면 말끝 판정까지 끝날 시간
+  assert.equal(await cue.count(), 1);
+  assert.equal(await page.locator('.mic-btn.recording').count(), 0);
+  let log = await cue.take();
+  // 마이크를 여닫지 않으므로 블루투스 길도 그대로
+  assert.deepEqual(steps(log), ['speak', 'spoken', ...CHIME, 'hear']);
+  const gate = log.at(-1).t - log[2].t;
+  assert.ok(gate > 500 && gate < 1100, `막은 시간 ${gate}`);
+
+  // 앞 말의 결과가 다음 말 도중에 오면, 그 말을 자르지 않고 끝난 뒤에 낸다
+  await page.evaluate(async () => {
+    asr({ hold: true });
+    await speak(0.8);
+  });
+  await page.getByText('문장 마무리 중', { exact: false }).waitFor();
+  await page.evaluate(() => {
+    void speak(1.5);
+    setTimeout(() => asr({}), 500);
+  });
+  await cue.sent(2);
+  assert.ok(!steps(await page.evaluate(() => window.log)).includes('deaf'));
+  await cue.sent(3);
+  await cue.until('hear');
+  log = steps(await cue.take());
+  assert.deepEqual(log.slice(0, 7), ['speak', 'spoken', 'speak', 'spoken', ...CHIME]);
+
+  // 소음으로 끝난 마디(빈 결과)는 소리 없음
+  await page.waitForTimeout(1200);
+  await cue.take();
+  await page.evaluate(() => { asr({ text: '' }); return speak(0.6); });
+  await page.getByText('인식된 말 없음').waitFor();
+  await page.waitForTimeout(200);
+  assert.deepEqual(steps(await cue.take()), ['speak', 'spoken']);
+
+  // 확인음 도중에 답변이 시작돼도 마이크는 답변이 끝날 때까지 닫혀 있고, 끝나면 돌아옴
+  await page.evaluate(() => { asr({}); void speak(0.8); });
+  await cue.until('tone');
+  await page.evaluate(() => reply('첫 줄'));
+  await cue.until('mic stop');
+  await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(() => tracks.at(-1).readyState), 'ended');
+  await page.waitForFunction(() => !stage.agent.busy && tracks.at(-1).readyState === 'live');
+  await page.locator('.mic-btn.listening').waitFor();
+  assert.equal(await cue.count(), 4);
+
+  // 끄면 전송만
+  await page.locator('.tts-head').evaluate((el) => el.click());
+  const toggle = page.getByLabel('말이 전송되면 확인음', { exact: true });
+  assert.ok(await toggle.isChecked());
+  await toggle.evaluate((el) => el.click());
+  await page.waitForTimeout(300);
+  await cue.take();
+  await page.evaluate(() => speak(0.8));
+  await cue.sent(5);
+  await page.waitForTimeout(300);
+  assert.deepEqual(steps(await cue.take()), ['speak', 'spoken']);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('cardinal.stage.output')).cue), false);
+  assert.deepEqual(errors, []);
+});
+
+test('button modes: sent and failed cues, and media output once the microphone is closed', { timeout: 60_000 }, async (t) => {
+  const { page, errors } = await openStage(t, { real: false, model: 'nemotron', output: { mode: 'media' }, asr: { autoSend: true } });
+  const cue = await watchCues(page);
+  const mic = page.locator('.mic-btn');
+  const settings = page.getByTitle('음성 입력 설정');
+  const choose = async (name) => {
+    await settings.click();
+    await page.getByRole('radio', { name, exact: true }).click();
+    await settings.click();
+  };
+  const hold = async (ms) => {
+    await mic.dispatchEvent('pointerdown');
+    await page.locator('.mic-btn.recording').waitFor();
+    await page.waitForTimeout(ms);
+    await mic.dispatchEvent('pointerup');
+  };
+  const quiet = async () => {
+    await cue.until('hear');
+    return cue.take();
+  };
+
+  await choose('누르는 동안');
+  await hold(700);
+  assert.deepEqual(steps(await quiet()), ['mic open', 'deaf', 'tone 784 shared', 'tone 1175 shared', 'hear']);
+  await hold(20); // 너무 짧음
+  assert.deepEqual(steps(await quiet()), ['deaf', 'tone 330 shared', 'hear']);
+  await page.evaluate(() => asr({ text: '' }));
+  await hold(700);
+  assert.deepEqual(steps(await quiet()), ['deaf', 'tone 330 shared', 'hear']);
+  assert.equal(await cue.count(), 1);
+  // 서버와 끊겨 못 보냄
+  await page.evaluate(() => { asr({}); sock.readyState = 3; });
+  await hold(700);
+  assert.deepEqual(steps(await quiet()), ['deaf', 'tone 330 shared', 'hear']);
+  await page.evaluate(() => { sock.readyState = 1; });
+  // 확인음 도중에 다시 누르면 바로 듣는다
+  await hold(700);
+  await cue.until('tone');
+  await mic.dispatchEvent('pointerdown');
+  await page.waitForFunction(() => log.at(-1).what === 'hear');
+  let log = await cue.take();
+  assert.ok(log.at(-1).t - log[0].t < 400);
+  await mic.dispatchEvent('pointerup');
+  await quiet();
+
+  // 버튼: 전사하는 동안 마이크가 이미 닫혀 있으므로 미디어로, 블루투스가 깨어날 무음을 앞에 둔다
+  await choose('버튼');
+  await cue.take();
+  const before = await cue.count();
+  await mic.click();
+  await page.locator('.mic-btn.recording').waitFor();
+  await page.waitForTimeout(700);
+  await mic.click();
+  await cue.until('tone 1175');
+  log = await cue.take();
+  assert.deepEqual(steps(log), ['mic open', 'mic stop', 'tone 784 media', 'tone 1175 media']);
+  assert.ok(log[2].t - log[1].t >= 490 && log[2].lead > 0.27);
+  assert.equal(await cue.count(), before + 1);
+  assert.deepEqual(errors, []);
 });

@@ -97,6 +97,7 @@ export class VoiceListener {
   private preroll: Float32Array[] = [];
   private closed = false;
   private paused = false;
+  private gated = false; // 확인음이 울리는 동안 (stage-page/cue.ts)
   private epoch = 0;
   private stream?: MediaStream; // 미디어로 재생하는 동안은 없음
   private source?: MediaStreamAudioSourceNode;
@@ -219,6 +220,7 @@ export class VoiceListener {
   setPaused(paused: boolean, release = false) {
     if (this.closed || this.paused === paused) return;
     this.paused = paused;
+    this.gated = false;
     this.epoch++;
     if (paused && release) {
       this.detach();
@@ -235,6 +237,23 @@ export class VoiceListener {
     this.live?.reset();
     this.hooks.onLevel(0);
     this.hooks.onSpeech(false);
+  }
+
+  /** 말을 받는 중이거나 마이크를 다시 여는 중. 이때 수음을 막으면 말이 잘린다. */
+  get busy() { return !this.paused && (this.manual || this.endpoint.active || !this.stream); }
+
+  // 확인음이 다시 인식되지 않게 잠깐 수음을 버린다. 마이크와 트랙은 그대로 두어 소리 길이 바뀌지 않는다.
+  // 막는 동안의 프레임은 AudioWorklet 에서 버려서, 화면이 밀려도 뒤늦게 섞이지 않는다.
+  gate(on: boolean) {
+    if (this.closed || this.paused || this.gated === on) return;
+    this.gated = on;
+    this.epoch++;
+    this.cap.port.postMessage({ paused: on, epoch: this.epoch });
+    if (!on) return;
+    this.pending = 0;
+    this.preroll = [];
+    this.endpoint = new Endpoint();
+    this.hooks.onLevel(0);
   }
 
   private resetStream() {

@@ -1,7 +1,7 @@
 // 스트리밍 PCM 재생 → 캐릭터 감독(AgentDirector)의 AudioPlayback. 조각이 오는 대로 한 AudioContext 시간축에 이어 붙여(빈틈 없이)
 // 예약하고, analyser 의 소리 크기(level)로 입 모양을 움직임. 다른 소리(파일·URL 등)는 원래 playAudio 로
 import { audioContext, playAudio, type AudioInput, type AudioPlayback, type AudioPlayerFactory } from '../../stage';
-import { mediaContext, outputSettings, playingMedia, startMedia } from '../../asr/route';
+import { mediaContext, outlet, playingMedia, startMedia } from '../../asr/route';
 import { SR } from './backend';
 
 /** AgentEvent.audio 로 넘기는 생성 중인 음성: float32 PCM 바이트 스트림 */
@@ -20,22 +20,6 @@ const isPcm = (i: AudioInput): i is PcmInput =>
 export interface PcmPlayback extends AudioPlayback {
   /** 끊김(재생 위치가 받은 소리를 앞질러 버린 횟수) */
   readonly underruns: number;
-}
-
-/** 소리 크기 보정: 키운 만큼 큰 소리가 깨지지 않게 리미터를 거친다. 1배면 그대로. */
-function outlet(ctx: AudioContext): AudioNode {
-  const { boost } = outputSettings();
-  if (boost === 1) return ctx.destination;
-  const gain = ctx.createGain();
-  gain.gain.value = boost;
-  const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -6;
-  limiter.knee.value = 0;
-  limiter.ratio.value = 20;
-  limiter.attack.value = 0.002;
-  limiter.release.value = 0.1;
-  gain.connect(limiter).connect(ctx.destination);
-  return gain;
 }
 
 export function playPcm(input: PcmInput): PcmPlayback {

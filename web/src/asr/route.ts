@@ -11,6 +11,7 @@ export type OutputMode = 'auto' | 'media' | 'call';
 export interface OutputSettings {
   mode: OutputMode;
   boost: number; // 1 = 그대로
+  cue: boolean; // 말이 전송되면 확인음 (stage-page/cue.ts)
 }
 
 type SessionType = 'auto' | 'playback' | 'play-and-record';
@@ -26,11 +27,12 @@ export const LEAD_S = 0.3;
 const WAIT_MS = 3000;
 
 function load(): OutputSettings {
-  const settings: OutputSettings = { mode: 'auto', boost: 1 };
+  const settings: OutputSettings = { mode: 'auto', boost: 1, cue: true };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     if (saved.mode === 'media' || saved.mode === 'call') settings.mode = saved.mode;
     if (BOOSTS.includes(saved.boost)) settings.boost = saved.boost;
+    if (saved.cue === false) settings.cue = false;
   } catch {
     // 기본값
   }
@@ -107,6 +109,11 @@ export function closeMic(stream: MediaStream) {
   if (opened.delete(stream)) dropMic();
 }
 
+async function settled() {
+  const left = closedAt + SETTLE_MS - performance.now();
+  if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+}
+
 async function micClosed() {
   if (mics) {
     await new Promise<void>((resolve) => {
@@ -119,8 +126,7 @@ async function micClosed() {
       idleSubs.add(done);
     });
   }
-  const left = closedAt + SETTLE_MS - performance.now();
-  if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+  await settled();
 }
 
 // ---- 재생 ----
@@ -157,6 +163,59 @@ export function endPlayback() {
   audibleFrom = undefined;
   void player?.suspend().catch(() => {});
   if (!mics) setSession('auto');
+}
+
+/** 소리 크기 보정: 키운 만큼 큰 소리가 깨지지 않게 리미터를 거친다. 1배면 그대로. */
+export function outlet(ctx: AudioContext): AudioNode {
+  const { boost } = settings;
+  if (boost === 1) return ctx.destination;
+  const gain = ctx.createGain();
+  gain.gain.value = boost;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -6;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.1;
+  gain.connect(limiter).connect(ctx.destination);
+  return gain;
+}
+
+// ---- 확인음 ----
+
+// 사용자 동작 전이면 resume 이 끝나지 않는다. 늦게 켜져서 엉뚱한 때 울리느니 내지 않는다.
+const CUE_WAIT_MS = 400;
+async function running(ctx: AudioContext) {
+  if (ctx.state === 'running') return true;
+  await Promise.race([ctx.resume(), new Promise((resolve) => setTimeout(resolve, CUE_WAIT_MS))]);
+  return (ctx.state as AudioContextState) === 'running';
+}
+
+/**
+ * 확인음을 낼 출력과 시작해도 되는 시각. 길을 새로 바꾸지 않는다.
+ *  답변 재생 중       그 답변과 같은 출력
+ *  마이크가 열려 있음    수음에 쓰는 공용 출력. 이미 돌고 있는 길이라 바로 난다 (블루투스면 통화 그대로).
+ *                미디어로 내려면 마이크를 닫아야 해서 1초 가까이 못 듣고 답변 때 또 오간다.
+ *  마이크가 닫혀 있음    답변과 같은 길. 미디어 우선이면 재생 전용 출력 + 앞 무음
+ */
+export async function cueOutput(shared: () => AudioContext): Promise<{ ctx: AudioContext; at: number } | undefined> {
+  if (playingMedia()) {
+    const at = await startMedia();
+    return at ? { ctx: mediaContext(), at } : undefined;
+  }
+  if (mics || playing || !mediaFirst()) {
+    const ctx = shared();
+    return (await running(ctx)) ? { ctx, at: ctx.currentTime } : undefined;
+  }
+  await settled();
+  if (mics || playing) return cueOutput(shared); // 기다리는 사이 길이 바뀜
+  const ctx = mediaContext();
+  return (await running(ctx)) ? { ctx, at: ctx.currentTime + LEAD_S } : undefined;
+}
+
+/** 확인음이 끝남. 답변이 쓰는 중이 아니면 재생 전용 출력을 다시 재운다. */
+export function releaseCue() {
+  if (!playing) void player?.suspend().catch(() => {});
 }
 
 /** 첫 터치·키 입력 때 재생 잠금을 풀어 둔다 (iOS 는 사용자 동작 밖에서 처음 켜는 것을 막음). */
