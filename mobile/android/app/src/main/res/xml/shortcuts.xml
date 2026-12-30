@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="server"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/change_server">
+        <intent
+            android:action="dev.cardinal.stage.CHANGE_SERVER"
+            android:targetPackage="dev.cardinal.stage"
+            android:targetClass="dev.cardinal.stage.MainActivity" />
+    </shortcut>
+</shortcuts>

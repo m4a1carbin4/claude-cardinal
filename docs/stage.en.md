@@ -219,6 +219,10 @@ In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (o
 - `web/public/sw.js`: a service worker for installability. It caches only the hashed `/assets/*` and icons; pages, API, websockets and `/stage-assets` always go to the network (so server state and tokens are never stale). Rebuilt code gets new hashes and is fetched fresh
 - It does not work offline (it needs the server); the worker only makes it installable
 
+## Android app
+
+[`mobile/`](../mobile/README.md) (Korean). Loads this same page, but keeps listening and speaking with the screen off while voice is in use. Browsers and the PWA may stop when the screen turns off. The page only tells the app whether the mic, a pending reply or playback is active (`stage-page/app.ts`).
+
 ## Echo of what you sent
 
 What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in a small box above the input box, on the right (while the chat panel is collapsed), so you can see that speech was transcribed correctly.

@@ -20,6 +20,7 @@ import { modelOf } from '../asr/models';
 import { beginPlayback, endPlayback, playingMedia } from '../asr/route';
 import { audioContext } from '../stage/agent/audio';
 import { AsrOptions } from '../components/MicInput';
+import { appVoice } from './app';
 import { stripWake } from './wake';
 
 // 스테이지 음성 입력. 글자로 바꾸는 건 대화 탭과 같은 기기 내 최종 전사 엔진 (설정 공유), 받는 방식만 셋:
@@ -101,6 +102,7 @@ function wakeFor(ms: number) {
 export function setReplying(on: boolean) {
   const was = wakeState.replying;
   wakeState.replying = on;
+  appVoice('reply', on);
   if (was && !on && playback.paused) playback.follow = true;
   else if (was && !on) wakeFor(wakeState.followMs);
   else notifyWake();
@@ -114,6 +116,7 @@ export function setPlayback(playing: boolean) {
   if (playing && !playback.paused) {
     beginPlayback();
     playback.paused = true;
+    appVoice('playback', true);
     playback.follow ||= isAwake();
     playback.subs.forEach((f) => f(true));
   } else if (!playing && playback.paused) {
@@ -123,6 +126,7 @@ export function setPlayback(playing: boolean) {
       if (playback.follow) wakeFor(wakeState.followMs);
       playback.follow = false;
       playback.subs.forEach((f) => f(false));
+      appVoice('playback', false);
     }, 240);
   }
 }
@@ -289,6 +293,7 @@ export function StageVoice({
     listener.current = null;
     rec.current?.cancel();
     rec.current = null;
+    appVoice('mic', false);
     held.current = false;
     level(0);
     setOpening(false);
@@ -382,6 +387,7 @@ export function StageVoice({
             },
             onMic: (open) => {
               setOpening(!open);
+              if (open) appVoice('mic', true);
               // 마이크를 다시 여는 데 걸린 시간만큼 이름 없이 받는 시간이 줄지 않게
               if (open && isAwake() && !wakeState.replying) wakeFor(wakeState.followMs);
             },
@@ -421,6 +427,7 @@ export function StageVoice({
           l.setPaused(playback.paused, playingMedia());
         }
       }
+      appVoice('mic', true);
       preloadAsr(settings.model, settings.language, settings.cpuOnly);
       if (automatic) return;
       setOpening(false);
