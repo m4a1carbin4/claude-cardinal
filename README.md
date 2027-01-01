@@ -45,7 +45,7 @@ Claude Code 세션 여러 개 띄워놓고 쓰다 보니 관리가 귀찮아서,
   - 라우트 `allow_send`: 채널이 명시된 라우트에 한해 이벤트와 무관하게 그 채널로 새 메시지 보내기 (`router_send`, 분당 10건 제한, 기록은 `/api/channel/posts`).
 
 - **세션끼리 쓰는 기본 채널**
-  세션들이 서로 메시지를 주고받는 공유 채널(`channel_post` / `channel_read`). 웹 UI "세션 채널" 화면(`/#bus`)에서 실시간으로 봄.
+  세션들이 서로 메시지를 주고받는 공유 채널(`channel_post` / `channel_read`). 웹 UI "세션 채널" 화면(`/console#bus`)에서 실시간으로 봄.
 
 ## 구조
 
@@ -62,14 +62,29 @@ Claude Code 세션 여러 개 띄워놓고 쓰다 보니 관리가 귀찮아서,
   (Claude Code + tmux)          (Claude Code + tmux)
 ```
 
+### 코어와 서비스
+
+코어는 화면 없이도 돌아가는 기반이고, 서비스는 코어의 REST·웹소켓만 쓰는 화면이다. 서비스는 코어를 부르지만 코어는 어느 화면이 붙었는지 모른다.
+
+| | 하는 일 | 자리 |
+| --- | --- | --- |
+| **코어** | 세션 (tmux·SDK 띄우기, 보내기, 상태) | `src/` (CLI), `server/cardinal_server/` 의 `sessions.py`·`cli.py`·`sdk.py`·`ingest.py`·`terminal.py`·`admin.py` |
+| | 라우터와 채널 (이벤트 → 세션, 답장 → 채널) | `router.py`, `channel/` (스테이지·슬랙·디스코드·local 어댑터), `bus.py` |
+| | 웹드라이브 | `drive.py` |
+| | 카디널 MCP (세션 안 모델이 쓰는 도구) | `mcp_server.py` |
+| | 기록, HTTP 입구 | `db.py`, `app.py` |
+| **서비스** | **스테이지** `/`: 메인 화면. 캐릭터와 대화, 파일 주고받기, 드라이브 | `web/index.html`, `web/src/stage-page/`, `web/src/stage/`, `web/src/asr/` (서버 쪽은 `stage.py`, `stage_tts.py`) |
+| | **콘솔** `/console`: 세션을 직접 조작 (터미널, 라우트, 채널 기록) | `web/console.html`, `web/src/App.tsx`, `web/src/components/` |
+| | **안드로이드 앱**: 스테이지를 그대로 띄우고 알림·백그라운드 음성을 더함 | `mobile/` |
+
 자세한 건:
 - [세션 시스템](docs/session-system.md) ([English](docs/session-system.en.md))
 - [웹 터미널은 어떻게 도는가](docs/web-terminal.md) ([English](docs/web-terminal.en.md))
 - [카디널 서버: DB, 메시지 채널](docs/server.md) ([English](docs/server.en.md))
-- [웹 UI](docs/web-ui.md) ([English](docs/web-ui.en.md))
+- [세션 콘솔 (웹 UI) `/console`](docs/web-ui.md) ([English](docs/web-ui.en.md))
 - [SDK 모드: tmux 없이 서버 안 Agent SDK 세션](docs/sdk-mode.md) ([English](docs/sdk-mode.en.md))
 - [관리자 세션: 서버가 켤 때마다 같은 대화로 띄우는 마스터 `cardinal`](docs/admin-session.md) ([English](docs/admin-session.en.md))
-- [스테이지: 캐릭터와 대화하는 독립 채널 `/stage` 페이지](docs/stage.md) ([English](docs/stage.en.md))
+- [스테이지: 캐릭터와 대화하는 메인 화면 `/`](docs/stage.md) ([English](docs/stage.en.md))
 - [카디널 MCP: 세션 안 모델이 카디널을 다루는 길](docs/mcp.md) ([English](docs/mcp.en.md))
 - [슬랙 채널: Socket Mode 봇 설정, 이전 대화·첨부](docs/slack.md) ([English](docs/slack.en.md))
 - [웹드라이브: 사람과 세션이 같이 쓰는 파일 공간](docs/drive.md) ([English](docs/drive.en.md))
@@ -95,7 +110,7 @@ Claude Code 세션 여러 개 띄워놓고 쓰다 보니 관리가 귀찮아서,
 - [x] 라우트 `history` (이전 대화 n개 불러오기, 슬랙 직접 조회·첨부) / `allow_send` (`router_send`)
 - [x] Antigravity CLI(`agy`) 세션
 - [x] OpenAI Codex CLI(`codex`) 세션 (관리자 3중화·스테이지 포함)
-- [x] 웹드라이브, 스테이지(`/stage`), PWA 설치, VS Code 로 열기
+- [x] 웹드라이브, 스테이지(메인 화면 `/`), PWA 설치, VS Code 로 열기
 - [x] 웹 UI 모바일 최적화 (좌·우 접는 탭, 세션 상세 접기)
 - [ ] 디스코드 실제 봇으로 돌려보기
 - [ ] 카디널 캐릭터성
@@ -191,19 +206,21 @@ cardinal reply evt_71363e3e "답장" --file result.png
 
 API랑 채널 자세한 건 [docs/server.md](docs/server.md).
 
-### 웹 UI
+### 웹 UI (스테이지 `/`, 콘솔 `/console`)
 
 ```sh
-cd web && pnpm install && pnpm build   # → web/dist, 카디널 서버가 / 에서 서빙 (서버 재시작 필요 없음)
+cd web && pnpm install && pnpm build   # → web/dist, 카디널 서버가 / 와 /console 에서 서빙 (서버 재시작 필요 없음)
 pnpm dev                               # 개발: http://localhost:5173, /api·/ws 는 7878 서버로 프록시
 ```
+
+메인 화면은 [스테이지](docs/stage.md)이고, 아래는 콘솔(`/console`)에서 하는 것:
 
 세션 목록(실시간) · 새 세션(tmux / SDK, 에이전트 claude / agy / codex, 작업 폴더, 신뢰 자동 수락, SDK 옵션, 라우트) · 세션별 터미널 / 메시지·키 보내기 / 결과 / 훅 이벤트 / 라우트 · SDK 세션은 대화(실시간, 질문·권한 답하기) / MCP / 설정 · 채널 이벤트→전달→답장 흐름과 local 메시지 넣기 · 디스코드 연결 상태.
 · 드라이브(파일 올리기·받기·편집, 세션 폴더 탭, 요청에 파일 첨부).
 · 세션 채널(세션끼리 주고받는 기본 채널을 실시간으로).
 데스크톱에선 `⊞ 타일` 로 화면을 쪼개 세션 여러 개를 VS Code 처럼 나란히 놓을 수 있음 (끌어다 놓기, 경계선으로 크기 조절).
 좁은 화면(모바일)에선 좌측 세션 목록과 우측 상태 메뉴가 가장자리 탭으로 접히고, 세션 상세의 정보·탭 줄도 접혀서 터미널·대화가 화면을 최대한 씀.
-주소 해시로 화면을 고를 수 있음: `/#s=<세션 이름>`, `/#channel`, `/#bus`, `/#drive`. 자세한 건 [docs/web-ui.md](docs/web-ui.md).
+주소 해시로 콘솔 화면을 고를 수 있음: `/console#s=<세션 이름>`, `/console#channel`, `/console#bus`, `/console#drive`. 자세한 건 [docs/web-ui.md](docs/web-ui.md).
 
 ### SDK 모드 (tmux 없이)
 

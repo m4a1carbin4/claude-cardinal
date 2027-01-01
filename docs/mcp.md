@@ -69,7 +69,7 @@ A: [cardinal:msg msg_cd34…] B → 너 · msg_ab12… 에 대한 결과 ...
 - **라우트 옵션 `history`** (0~100, 기본 0 = 못 불러옴): 이 라우트로 받은 이벤트에서 에이전트가 **한 번에** 불러올 수 있는 최대 개수. 라우트마다 따로 정함 (웹 UI 라우트 입력의 "이전 대화 불러오기 (최대 개수)", `route_add(history=…)`, `POST …/routes {"history": N}`)
 - 옵션이 켜진 라우트가 넘긴 이벤트 메시지엔 `이전 대화: …` 줄이 붙음 (도구 이름과 최대 개수). 이력을 입력에 **자동으로 붙이지는 않음**: 필요할 때만 불러서 입력이 안 부풀음
 - `event_history(event_id, n?, scope?)`: `n` 기본·최대 = 라우트의 `history`. 그 이벤트보다 **먼저 온** 메시지 n개를 오래된 것부터 돌려줌. 글은 한 건당 2000자까지만
-- **첨부파일**: 이력 항목에 파일이 있으면 `attachments` 에 `{filename, size, content_type, url, local_path | error}` 로 나옴. 슬랙에서 직접 가져올 때는 카디널이 파일을 내려받아 `<CARDINAL_HOME>/inbox/_history/slack/<채널>/<파일ID>_<이름>` 에 저장하고(같은 파일은 다시 안 받음) 그 경로를 `local_path` 로 줌. 한 번에 20개까지만 받고 나머지·실패한 것은 `error` 와 `url` 만. 파일 내려받기엔 봇에 `files:read` 권한이 필요. 받아 둔 기록(db)으로 대신할 때는 이벤트 때 저장한 `local_path` 를 그대로 줌
+- **첨부파일**: 이력 항목에 파일이 있으면 `attachments` 에 `{filename, size, content_type, url, local_path | error}` 로 나옴 (스테이지는 `drive_path` 도, 세션이 보낸 파일은 그 글의 `files`). 슬랙에서 직접 가져올 때는 카디널이 파일을 내려받아 `<CARDINAL_HOME>/inbox/_history/slack/<채널>/<파일ID>_<이름>` 에 저장하고(같은 파일은 다시 안 받음) 그 경로를 `local_path` 로 줌. 한 번에 20개까지만 받고 나머지·실패한 것은 `error` 와 `url` 만. 파일 내려받기엔 봇에 `files:read` 권한이 필요. 받아 둔 기록(db)으로 대신할 때는 이벤트 때 저장한 `local_path` 를 그대로 줌
 - **라우트 옵션 `history_source`** (기본 `slack`): 
   - `slack`: 슬랙 API(`conversations.history` / `conversations.replies`)로 **슬랙에서 직접** 가져옴. 서버가 연결되기 전 대화, 사람이 올린 글, 카디널 봇이 보낸 글(`from_me`)이 다 나옴. 봇 권한 `channels:history`·`groups:history`·`im:history`·`mpim:history` 필요 (기본 manifest 에 있음). 안 되면(권한 없음, 채널에 안 들어감, 호출 제한 등) **카디널 기록으로 대신**하고 결과의 `note` 에 이유를 적음. 응답의 `source` 가 `slack` 인지 `db` 인지로 구분
   - `db`: 카디널이 받아 둔 이벤트(`channel_events`) + 각 이벤트에 나간 답장(`replies`)만. 서버 연결 중에 받은 것뿐
@@ -104,8 +104,8 @@ A: [cardinal:msg msg_cd34…] B → 너 · msg_ab12… 에 대한 결과 ...
 | `channel_read(limit?, thread?)` | ✓ | ✓ | 내가 보냈거나 받은 채널 메시지 (오래된 것부터) + 보낸 것의 전달 결과 |
 | `drive_list` `drive_read` `drive_write` `drive_move` `drive_delete` | ✓ | ✓ | 웹드라이브 파일 다루기 (목록, 글 읽기/쓰기, 옮기기, 지우기). 경로를 `/` 없이 쓰면 내 세션 폴더 기준 → [웹드라이브](drive.md) |
 | `drive_upload(src, path?, keep_source?)` / `drive_load(path, dest?)` | ✓ | ✓ | 로컬 → 드라이브로 옮기기 / 드라이브 → 로컬로 복사 |
-| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | 워커 만들기. cwd·backend·agent(claude/agy/codex, tmux 끼리만) 기본은 부른 세션과 같게. 부모 기록 |
-| `session_new_worktree(name, prompt?, role?, repo?, branch?, base?, dir?, backend?, wait?, timeout_s?, attachments?)` | | ✓ | `session_new` + 작업 폴더를 새 git worktree 로. `repo`(기본: 부른 세션 cwd)가 git 저장소일 때만. 브랜치 기본은 세션 이름(있으면 체크아웃, 없으면 `base`/HEAD 에서 생성). 위치는 `dir`, 없으면 카디널 워크스페이스의 `<저장소>-<세션>`. 세션 생성 실패 시 worktree 되돌림, 세션을 끝내도 worktree 는 남음 |
+| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | 워커 만들기. cwd·backend·agent(claude/agy/codex, tmux 끼리만) 기본은 부른 세션과 같게 (관리자의 cwd 기본은 카디널 저장소). 부모 기록 |
+| `session_new_worktree(name, prompt?, role?, repo?, branch?, base?, dir?, backend?, wait?, timeout_s?, attachments?)` | | ✓ | `session_new` + 작업 폴더를 새 git worktree 로. `repo`(기본: 부른 세션 cwd, 관리자는 카디널 저장소)가 git 저장소일 때만. 브랜치 기본은 세션 이름(있으면 체크아웃, 없으면 `base`/HEAD 에서 생성). 위치는 `dir`, 없으면 카디널 워크스페이스의 `<저장소>-<세션>`. 세션 생성 실패 시 worktree 되돌림, 세션을 끝내도 worktree 는 남음 |
 | `session_send(name, text, wait=true, timeout_s?, now?, attachments?)` | ✓* | ✓ | 지시 보내기 (작업 중이면 끝난 뒤 차례로). `attachments`: 넘길 드라이브 파일 |
 | `session_wait(name, timeout_s?)` | ✓* | ✓ | 지금 일이 끝날 때까지 기다리고 결과 보고. 질문/권한 대기에 걸리면 바로 |
 | `session_report(name)` | ✓* | ✓ | 살아있나, 작업중/완료/중단, 마지막 사람 턴 전체, 답 기다리는 질문(SDK) |

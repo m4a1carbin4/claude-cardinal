@@ -9,6 +9,7 @@ A **file space shared by humans (web UI) and sessions (models)**. For handing re
 ```
 $CARDINAL_HOME/drive          (CARDINAL_DRIVE 로 바꿈, 기본 ~/.cardinal/drive)
 ├ shared/                     다 같이 쓰는 곳
+├ stage-uploads/              files sent over the Stage (in, out/<channel>/<date>/, CARDINAL_STAGE_UPLOADS). See stage.en.md
 └ sessions/<세션 이름>/        세션마다 하나
     └ attachments/            사람이 요청에 붙인 파일
 ```
@@ -83,7 +84,7 @@ File work runs in a thread (`asyncio.to_thread`), so moving big files doesn't st
 
 ## Web UI
 
-- Top "드라이브" (Drive, `/#drive`): the whole drive. Path bar, upload (button·drag-and-drop, progress), new folder, new text file, edit (text files, ⌘/Ctrl+S saves), rename (new name, or a path starting with `/` to move), delete (asks once more), download, copy drive path·local path. Clicking a file name opens it in a new tab.
+- Top "드라이브" (Drive, `/console#drive`): the whole drive. Path bar, upload (button·drag-and-drop, progress), new folder, new text file, edit (text files, ⌘/Ctrl+S saves), rename (new name, or a path starting with `/` to move), delete (asks once more), download, copy drive path·local path. Clicking a file name opens it in a new tab.
 - Session detail "드라이브" tab (tmux and SDK): the same screen, starting in that session's folder.
 - Attachments on the conversation/send tabs: see "Attaching files to a request" above.
 

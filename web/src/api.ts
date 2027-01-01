@@ -169,7 +169,25 @@ export function uploadFiles(
   const form = new FormData();
   if ('dir' in to) form.set('path', to.dir);
   for (const f of files) form.append('files', f, f.name);
-  const url = 'dir' in to ? '/api/drive/upload' : `/api/sessions/${enc(to.session)}/attachments`;
+  return postForm('dir' in to ? '/api/drive/upload' : `/api/sessions/${enc(to.session)}/attachments`, form, onProgress);
+}
+
+/** 스테이지에서 말에 붙일 파일. path 를 /ws/stage send 의 attachments 로, url 은 채팅 링크 */
+export interface StageUpload {
+  path: string;
+  filename: string;
+  size: number;
+  url: string;
+}
+
+export function uploadStageFiles(channel: string, files: File[], onProgress?: (ratio: number) => void): Promise<StageUpload[]> {
+  const form = new FormData();
+  form.set('channel', channel);
+  for (const f of files) form.append('files', f, f.name);
+  return postForm('/api/stage/uploads', form, onProgress);
+}
+
+function postForm<T>(url: string, form: FormData, onProgress?: (ratio: number) => void): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
@@ -182,7 +200,7 @@ export function uploadFiles(
       } catch {
         // JSON 아님
       }
-      if (xhr.status >= 200 && xhr.status < 300) resolve(body as DriveEntry[]);
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
       else {
         const d = (body as { detail?: unknown }).detail;
         reject(new ApiError(xhr.status, typeof d === 'string' ? d : `HTTP ${xhr.status}`));

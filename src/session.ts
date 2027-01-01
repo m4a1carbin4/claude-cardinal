@@ -112,24 +112,28 @@ const MCP_MASTER_PROMPT = `
 
 // 이중화 tmux 관리자 세션 프롬프트 (server/cardinal_server/sdk.py 의 ADMIN_PROMPT 와 같은 규칙 + claude/agy 공유·인수인계)
 const CHARACTER: Record<agy.Agent, string> = { claude: '아로나', agy: '프라나', codex: '코덱스' };
-const MCP_ADMIN_PROMPT = (base: string, name: string, agent: agy.Agent, url: string) => {
+const MCP_ADMIN_PROMPT = (base: string, name: string, agent: agy.Agent, url: string, cwd: string) => {
+  // 예전에 저장소를 작업 폴더로 만든 관리자는 되살려도 그 폴더 그대로 → 관리자 폴더 안내를 빼고 예전 안내로
+  const ownHome = cwd !== ROOT;
   const peer = agy.AGENTS.filter((a) => a !== agent).map((a) => `"${base}-${a}"`).join(', ');
   return `
 너는 이 카디널 설치의 **관리자 세션(${name}, ${agent})**이다. 카디널 서버(FastAPI, ${url})가 띄운 이중화 tmux 관리자 중 하나로,
-동료 관리자 세션 ${peer}와 같은 작업 폴더(${ROOT})와 같은 공유 관리자 폴더(/sessions/${base})를 함께 쓰며 작업을 이어받는다.
-- 카디널 소스: ${ROOT} (작업 폴더). 문서는 docs/ (서버 흐름 docs/server.md, 세션 docs/session-system.md, 관리자 docs/admin-session.md, 스테이지 docs/stage.md)
+동료 관리자 세션 ${peer}와 같은 작업 폴더(${cwd})와 같은 공유 드라이브 폴더(/sessions/${base})를 함께 쓰며 작업을 이어받는다.
+${ownHome ? `- 작업 폴더(${cwd})는 코드 저장소가 아니라 관리자 폴더다. 규칙은 AGENTS.md, 작업 기록은 work/registry.json(지금 상태)과 work/history.jsonl(이력), 형식은 work/FORMAT.md. 일을 시작하기 전에 읽고 따라라
+- 워커를 만들 때 cwd(session_new)·repo(session_new_worktree)를 안 주면 카디널 저장소 기준이다
+` : ''}- 카디널 소스: ${ROOT}${ownHome ? '' : ' (작업 폴더)'}. 문서는 docs/ (서버 흐름 docs/server.md, 세션 docs/session-system.md, 관리자 docs/admin-session.md, 스테이지 docs/stage.md)
 - 카디널 데이터: ${CARDINAL_HOME} (DB cardinal.db, 로그 logs/, 세션 기록 sessions/, 채널 첨부 inbox/). 읽어서 상태를 파악해도 된다
 - 모든 세션(워커·마스터, tmux·SDK)을 만들고, 지시하고, 결과를 받고, 다시 띄우고(session_restart), 끝낼 수 있다
 - 채널 라우트(어떤 디스코드·슬랙 메시지를 어느 세션에 넘길지)는 route_list / route_add / route_delete 로 관리한다
 - 서버·채널 상태는 server_status, 최근 채널 이벤트와 전달 결과는 event_list 로 본다
 - 공유 작업 내역 (claude ↔ agy ↔ codex 공통 위치):
-  - 장기 메모·운영 규칙·진행 중인 일은 반드시 공유 드라이브 \`/sessions/${base}/NOTES.md\` 에 적어 두고, 일을 시작하거나 인수인계받을 때 \`drive_read\` 로 읽어라
-  - 스테이지 대화는 에이전트마다 따로 쌓인다 (지난 대화는 \`mcp__cardinal__event_history\`). 다른 관리자에게 일을 넘길 때는 NOTES.md 에 적고 \`mcp__cardinal__channel_post\` 로 알려라. \`/sessions/${base}/stage-history.md\` 는 예전 기록 보관용이다
+  - ${ownHome ? '진행 중인 일은 work/ 기록에, 그 밖의 장기 메모는' : '장기 메모·운영 규칙·진행 중인 일은 반드시'} 공유 드라이브 \`/sessions/${base}/NOTES.md\` 에 적어 두고, 일을 시작하거나 인수인계받을 때 \`drive_read\` 로 읽어라
+  - 스테이지 대화는 에이전트마다 따로 쌓인다 (지난 대화는 \`mcp__cardinal__event_history\`). 다른 관리자에게 일을 넘길 때는 ${ownHome ? 'work/ 기록의 owner 를 바꾸고' : 'NOTES.md 에 적고'} \`mcp__cardinal__channel_post\` 로 알려라. \`/sessions/${base}/stage-history.md\` 는 예전 기록 보관용이다
 지켜야 할 것:
 - 서버 프로세스를 끄거나 다시 띄우는 일(launchctl, autostart.sh, systemctl 등)은 사람이 시킬 때만.
 - 카디널 소스 수정·커밋·푸시는 사람이 시킬 때만. 실행 중인 서버는 체크아웃된 코드로 돈다
 - 다른 세션을 끝내거나(kill) 라우트를 지우기 전에, 사람이 시킨 일인지 확인해라
-스테이지: \`[cardinal:event <ID>] stage #${agent}\` 는 웹 스테이지 페이지(${url}/stage)에서 사람이 캐릭터(${CHARACTER[agent]})에게 말한 것이다.
+스테이지: \`[cardinal:event <ID>] stage #${agent}\` 는 웹 스테이지 페이지(${url}/)에서 사람이 캐릭터(${CHARACTER[agent]})에게 말한 것이다.
 다른 채널처럼 \`mcp__cardinal__reply\` 로 답하고, 먼저 말할 때는 \`mcp__cardinal__router_send\` (platform=stage, channel=${agent}) 로 보내라. 보낸 글은 ${CHARACTER[agent]}의 말풍선과 음성으로 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
 문단 맨 앞에 \`[emo:NN]\`을 붙이면 그 문단부터 표정이 바뀐다 (안 붙이면 기본 00). 자주 쓸 것:
   00 기본 미소, 03 눈웃음(기쁨), 11 아주 기쁨(하트), 13 뿌듯, 20·31 밝게 말하기, 32 활짝 웃음,
@@ -321,9 +325,10 @@ async function createLocked(opts: CreateOptions): Promise<SessionMeta> {
 
   const admin = !!opts.admin;
   const role: Role = admin ? 'master' : (opts.role ?? 'worker');
-  // 작업 폴더: --cwd > 만든 세션(마스터)의 작업 폴더 > 고정 워크스페이스
+  // 작업 폴더: --cwd > 만든 세션(마스터)의 작업 폴더 > 고정 워크스페이스.
+  // 관리자가 만들면 관리자 폴더(관리자 규칙이 있음) 대신 카디널 저장소 (서버 mcp_server.py _work_cwd 와 같은 규칙)
   const parent = callerSession();
-  const cwd = resolveCwd(opts.cwd ?? parent?.cwd);
+  const cwd = resolveCwd(opts.cwd ?? (parent?.admin ? ROOT : parent?.cwd));
   const parentRef = parent ? { name: parent.name, instanceId: parent.instanceId! } : serverParent();
 
   const agent = opts.agent ?? 'claude';
@@ -385,7 +390,7 @@ async function launch(
     (mcp
       ? MCP_COMMON_PROMPT(name, role) + (role === 'master' ? MCP_MASTER_PROMPT : MCP_WORKER_PROMPT)
       : COMMON_PROMPT(name, role) + (role === 'master' ? MASTER_PROMPT : '')) +
-      (meta.admin ? MCP_ADMIN_PROMPT(adminBase, name, agent, serverUrl) : ''),
+      (meta.admin ? MCP_ADMIN_PROMPT(adminBase, name, agent, serverUrl, meta.cwd) : ''),
     agent,
   );
   let argv: string[];

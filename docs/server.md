@@ -72,11 +72,13 @@ SLACK_BOT_TOKEN=xoxb-… SLACK_APP_TOKEN=xapp-… uv run cardinal-server   # 슬
 | --- | --- | --- |
 | `CARDINAL_HOME` | `~/.cardinal` | CLI랑 공유. 서버가 CLI 부를 때도 그대로 넘김 |
 | `CARDINAL_WORKSPACE` | `~/.cardinal/workspace` | 세션 작업 폴더 (CLI가 씀) |
+| `CARDINAL_ADMIN_HOME` | `$CARDINAL_HOME/admin` | tmux 관리자 세션의 고정 작업 폴더: 규칙·작업 기록 ([관리자 세션](admin-session.md)) |
 | `CARDINAL_DB` | `$CARDINAL_HOME/cardinal.db` | |
 | `CARDINAL_HOST` / `CARDINAL_PORT` | `127.0.0.1` / `7878` | `--host`, `--port`로도 |
 | `CARDINAL_TOKEN` | 없음 | 있으면 HTTP/WS 전부 `?token=` 또는 `Authorization: Bearer` |
 | `CARDINAL_CLI` | `<repo>/bin/cardinal` | |
 | `CARDINAL_IDE_HOST` | 없음 | 웹 UI "VS Code 로 열기"가 SSH 원격으로 열 대상 (`user@host` 또는 `~/.ssh/config` 별칭). `/api/health`의 `ide_host`로 내려감. 이상한 글자가 있으면 무시 |
+| `CARDINAL_STAGE_UPLOADS` / `CARDINAL_STAGE_MAX_FILE_MB` | `/stage-uploads` / `10` | 스테이지에서 주고받은 파일을 두는 드라이브 폴더, 사람이 붙이는 파일 하나 한도. [스테이지](stage.md#파일-주고받기) |
 | `DISCORD_TOKEN` | 없음 | 없으면 디스코드 끄고 local 채널만. 잘못된 토큰이면 에러 로그(`디스코드 연결 실패 …`)를 남기고 디스코드만 꺼짐. `GET /api/health`로 확인 |
 | `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | 없음 | 둘 다 있으면 슬랙 채널 (Socket Mode). 틀리면 슬랙만 꺼짐. [슬랙 채널](slack.md) |
 
@@ -502,7 +504,7 @@ local 채널 테스트 때 DB에 남은 그대로. 이벤트 `evt_71363e3e` (첨
 
 ### channel_events / deliveries / replies
 
-- `channel_events`: `(id evt_…, platform, channel_id, channel_name, guild, message_id, author, content, attachments JSON, received_at)`. `attachments` 원소: `{filename, size, content_type, url, local_path | error}`.
+- `channel_events`: `(id evt_…, platform, channel_id, channel_name, guild, message_id, author, content, attachments JSON, received_at)`. `attachments` 원소: `{filename, size, content_type, url, local_path | error}` (스테이지는 `drive_path` 도).
 - `deliveries`: `(event_id, session_id, route_id, status pending|sent|failed, error, delivered_at)`. `delivered_at`은 마지막으로 상태가 바뀐 시각.
 - `replies`: `(event_id, session_id, source tool|auto, text, files JSON, status, error, external_ids JSON, created_at)`.
 
@@ -563,11 +565,14 @@ local 채널 테스트 때 DB에 남은 그대로. 이벤트 `evt_71363e3e` (첨
 | DELETE | `/api/routes/<id>` | DB |
 | POST | `/api/sessions/<이름>/interrupt`, `/restart` | SDK 세션 턴 중단 / 대화 이어서 다시 시작 (`{resume, sdk}`). [SDK 모드](sdk-mode.md) |
 | GET/POST | `/api/sessions/<이름>/pending[/<id>]`, `/mcp[/<서버>]`, `/model`, `/permission-mode`, `/context`, `/turns` | SDK 세션: 답 기다리는 질문·권한, MCP 상태, 모델·권한 모드, 컨텍스트 사용량, 턴 기록. [SDK 모드](sdk-mode.md) |
-| GET | `/api/bus?limit=&session=&thread=` | 세션끼리 주고받는 기본 채널(세션 채널) 메시지 + 전달 결과. 웹 UI `/#bus` |
+| GET | `/api/bus?limit=&session=&thread=` | 세션끼리 주고받는 기본 채널(세션 채널) 메시지 + 전달 결과. 웹 UI `/console#bus` |
 | GET | `/api/channel/posts?limit=` | 세션이 `router_send` 로 채널에 직접 보낸 기록 ([카디널 MCP](mcp.md#채널로-직접-보내기-router_send)) |
 | GET | `/api/events/<id>/history?session=&n=&scope=` | 그 이벤트보다 먼저 온 채널 대화 n개 (라우트 `history` 상한, 슬랙은 직접 조회 + 첨부 내려받기). [카디널 MCP](mcp.md#채널-이벤트-이력-event_history) |
 | WS | `/ws/sdk/<이름>` | SDK 세션 실시간 대화 (명령도 받음) |
-| GET | `/stage`, `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | 스테이지 페이지와 목소리·TTS. [스테이지](stage.md) |
+| GET | `/` | 메인 화면 = 스테이지 페이지. [스테이지](stage.md) |
+| GET | `/console` | 세션 콘솔 페이지. [웹 UI](web-ui.md) |
+| GET | `/stage` | 옛 스테이지 주소. 쿼리를 그대로 들고 `/` 로 넘김 (307) |
+| GET | `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | 스테이지 상태·첨부, 캐릭터 리소스, 목소리·TTS. [스테이지](stage.md) |
 | GET | `/api/health` | `{ok, channels: {local, discord, slack: off/connecting/ready/failed: …}, sessions, sdk, admin, ide_host}` |
 | GET | `/api/events?limit=` | DB 채널 이벤트 + 전달 + 답장 |
 | POST | `/api/channel/inbound` | 흐름 C (local) |

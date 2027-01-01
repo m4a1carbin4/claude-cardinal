@@ -2,9 +2,16 @@
 
 [한국어](stage.md) · Related: [admin session](admin-session.en.md), [server channels and routes](server.en.md), [Cardinal MCP](mcp.en.md)
 
-The `/stage` page. A character and a background fill the screen, and what you type in the input box under the character reaches a session **as a routed event**, just like a Slack or Discord message. What the session sends with `reply` or `router_send` comes out as the character's speech bubbles and voice, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
+Cardinal's main page (`/`). A character and a background fill the screen, and what you type in the input box under the character reaches a session **as a routed event**, just like a Slack or Discord message. What the session sends with `reply` or `router_send` comes out as the character's speech bubbles and voice, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
 
-The `스테이지` chip at the top of the main UI opens it in a new tab (shown only when there is an admin session).
+The [console](web-ui.en.md), where you work with sessions directly, is at `/console`; the link at the top of the chat panel opens it over the Stage (see "Cardinal console overlay" below). If a token is needed and missing, that link becomes `콘솔에서 토큰 입력` (enter the token in the console).
+
+| Address | |
+| --- | --- |
+| `/` | the Stage. `?channel=<channel>` opens that channel, `?embed=1` hides the console link |
+| `/console` | the console. `#s=<session>`, `#channel`, `#bus`, `#drive` pick the view |
+| `/stage` | the Stage's old address. Redirects to `/` with the query intact (for installed Android apps and bookmarks) |
+| `/#s=<session>` etc. | bookmarks from when the console was at `/`. The page forwards them to `/console#…` |
 
 ## Assets (not in the repo)
 
@@ -43,7 +50,49 @@ Stage is one platform on the router (`platform: stage`, `channel/stage_adapter.p
 5. `event_history` returns past conversation per channel: what you said, replies, and messages the session sent first. Channels never mix
 6. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
 
-Messages that arrive while the page is closed stay in the record and appear next time (not spoken). Image attachments show inline, others as links; they are stored in `~/.cardinal/outbox/stage/`.
+Messages that arrive while the page is closed stay in the record and appear next time (not spoken). For attachments see [Files](#sending-and-receiving-files).
+
+### Sending and receiving files
+
+Every file sent either way stays in a fixed web drive folder, visible in the drive panel, the console and the sessions' `drive_*` tools.
+
+```
+/stage-uploads/                       change with CARDINAL_STAGE_UPLOADS (a drive path)
+  in/<channel>/<YYYY-MM-DD>/<name>      person → session
+  out/<channel>/<YYYY-MM-DD>/<name>     session → person
+```
+
+Dates use the server's clock. A name clash gets a number (`a (1).png`), and any path in the name is stripped. Nothing is deleted automatically.
+
+**Sending (person → session)**: 📎 in the input box, drag and drop (anywhere outside the drive panel), or paste. Attached files appear as chips above the text; `✕` removes one. They upload when you send, and also go along with something you say by voice. A file without text is fine. If sending fails, the files and the text stay in the input box.
+
+- 10 files at a time, 10 MB each (`CARDINAL_STAGE_MAX_FILE_MB`). Put larger files in the drive panel and tell the session the path
+- The page first stores them with `POST /api/stage/uploads` (`channel`, `files[]`), then puts the returned `path`s in `attachments` of the `/ws/stage` `send`. Only files in that channel's `in/` folder are accepted
+- The session's event has the same attachment line as Slack plus the drive path (the drive is already on this computer, so nothing is downloaded):
+
+```
+첨부 1개:
+- /home/me/.cardinal/drive/stage-uploads/in/claude/2027-01-01/screen.png (image/png, 120KB) · 드라이브 /stage-uploads/in/claude/2027-01-01/screen.png
+```
+
+**Receiving (session → person)**: files sent with `files` on `reply` or `router_send` (the tools' limit: 10 files, 10 MB each). In the chat, images are thumbnails and the rest `📎 name (size)`; click to open the [preview window](#preview-window). In a new tab, files that could run scripts, such as HTML and SVG, only download.
+
+- Links are `/api/stage/drive/<drive path>`. A file deleted or moved in the drive leaves just its name
+- Attachments sent before this stay in `~/.cardinal/outbox/stage/` and still open at `/api/stage/files/<message>/<index>`
+- `event_history` lists them too: what the person attached under `attachments`, what the session sent under `files` (with `drive_path`)
+
+### Preview window
+
+Chat attachments (sent and received) and drive panel files open in a window over the Stage, not a new tab (`viewer.ts`). The page stays, so `/ws/stage`, spoken replies and continuous listening carry on.
+
+- Images: click or `⤢` toggles original size and fit. `‹` `›`, arrow keys or a swipe move between the images of the same message (or drive folder)
+- Video and audio play when you press play and stop on close. PDFs show as they are, text up to 2 MB (HTML as source). Anything else shows its name, size and a download button
+- `↗` opens a new tab, `⬇` downloads. `Ctrl`/`⌘`/`Shift`/middle click still open a new tab or window
+- Close with `✕`, a click outside, `Esc` or Back. If the console is also open, the last one opened closes first
+- **While a video or audio file is audible** it follows the same rules as a spoken reply (the output setting under the voice section)
+  - Continuous listening stays on but rests, so the clip is not transcribed. It resumes when the clip is paused, ends, is muted or is closed. A pause or seek under 0.5 s counts as still playing
+  - With media-first output (the phone default) the microphone closes before playback, so it starts about 0.5 s late
+  - A reply being read stops (`↻` replays it). Replies that arrive meanwhile show as text at once and are read after the clip stops
 
 **Routes**: when an admin session starts, the server adds a default route for its own channel (all messages, `history` 100, `history_source` db, `allow_send`). Change it like any other route, in the web UI or with `route_list` / `route_add` / `route_delete`.
 
@@ -77,16 +126,19 @@ The old stage worked by watching the admin sessions' transcripts and screens. As
 - Narrow screens (700 px or less: phones, narrow windows, Cardinal tile panes): **collapsed at first**, so you see just the character and the input box. Opened, the panel covers the screen but leaves the input box visible at the bottom, so you can keep typing while reading.
 - Resizing the window or rotating the phone across 700 px switches to that side's default (open when wide, collapsed when narrow).
 
-**Left-hand drive panel**: browse and preview every session folder (`/sessions/*`) and the shared one (`/shared`). Images, video, audio, PDF and text (up to 2 MB) open inside the panel; `↗` opens a new tab, `⬇` downloads. When a session adds a file, the folder you are viewing updates. Edit and delete in Cardinal's drive tab.
+**Left-hand drive panel**: browse every session folder (`/sessions/*`) and the shared one (`/shared`), upload files and create folders. Clicking a file opens the [preview window](#preview-window). When a session adds a file, the folder you are viewing updates. Edit and delete in the console's drive tab.
+
+- **Upload**: pick files with `⬆ 올리기` (several at once) or drop them on the panel; they go to the folder you are viewing. Each file has its own progress bar, and only failed ones stay listed, with the reason. A name clash becomes `a (1).txt`. Whole folders can't be uploaded. The per-file limit is the web drive's (`CARDINAL_DRIVE_MAX_MB`, default 1024)
+- **New folder**: press `+ 폴더` and type a name to create it inside the current folder
 
 - Same width and collapsing behaviour as the chat panel. The top-left `📁 드라이브` / `✕ 드라이브 닫기` button (or `D`) toggles it
 - 1100 px and up: both panels start open with the character between them. 700–1100 px: only the chat starts open, and opening one collapses the other (there is no room for the character otherwise). 700 px or less: both start collapsed; opened, a panel covers the screen but leaves the input box
 - Path checks are the web drive API's own (`..` and links pointing outside are refused). See [web drive](drive.en.md)
 
-**Cardinal console overlay**: `<session> 열기` at the top of the chat panel covers the Stage with the Cardinal console (`/`). The page never navigates, so the `/ws/stage` connection, speech, microphone and recogniser workers carry on (it keeps listening and speaking while the console is open).
+**Cardinal console overlay**: `<session> 열기` at the top of the chat panel covers the Stage with the Cardinal console (`/console`). The page never navigates, so the `/ws/stage` connection, speech, microphone and recogniser workers carry on (it keeps listening and speaking while the console is open).
 
 - Close with the top-right `✕`, Back (the Android app too) or `스테이지` in the console's status menu. `Ctrl`/`⌘`/`Shift`/middle click still open a new tab or window
-- The console loads once, on first open, as an `iframe` of `/?embed=1#s=<session>`; closing only hides it. The terminal you were viewing stays connected while hidden. Opening it from another channel changes just the hash
+- The console loads once, on first open, as an `iframe` of `/console?embed=1#s=<session>`; closing only hides it. The terminal you were viewing stays connected while hidden. Opening it from another channel changes just the hash
 - Reloading while it is open reopens it. If you changed the server token in the console, closing it reloads the Stage once
 - The covered console cannot open a Stage tile (a nested Stage would mean a second connection and microphone)
 
@@ -102,7 +154,7 @@ Also:
 
 ## Voice input
 
-Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemotron 3.5 Streaming 0.6B` (default single-pass streaming), `한국어`, `계속 듣기` (hands-free) and `말끝 자동 조절` (adaptive timing). For a small download or a slower device choose `TinyASR` (about 41 MB for Korean). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
+Open ⚙ on the Stage and select a language and input mode. For Korean, use `Nemotron 3.5 Streaming 0.6B` (default single-pass streaming), `한국어`, `계속 듣기` (hands-free) and `말끝 자동 조절` (adaptive timing). For a small download or a slower device choose `TinyASR` (about 41 MB for Korean). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
 
 | Mode | Capture | When the final transcript is ready |
 | --- | --- | --- |
@@ -162,8 +214,10 @@ Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay 
 
 ### Channel tests
 
-- `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), the import, path guards
-- `cd web && pnpm build && pnpm test:stage-console`: on the same server, checks that the connection, microphone and recogniser survive opening and closing the console, plus Back and the key bar above a phone keyboard (speech models, synthesis and the terminal are mocked; the keyboard is simulated by shrinking the viewport)
+- `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), files both ways, the import, path guards
+- `cd web && pnpm build && pnpm test:stage-console`: on the same server, checks that the connection, microphone and recogniser survive opening and closing the console and the preview window (with a clip resting the microphone and delaying replies), plus Back and the key bar above a phone keyboard (speech models, synthesis and the terminal are mocked; the keyboard is simulated by shrinking the viewport)
+- `cd web && pnpm build && pnpm test:stage-files`: drive panel uploads and folders, attachments both ways (pick, drop, paste, failure), a phone screen
+- `cd web && pnpm build && pnpm test:stage-routes`: `/`, `/console`, `/stage` and old bookmarks, on both the Cardinal server and vite preview (launch.sh)
 - `cd web && pnpm build && pnpm test:stage-channel`: starts a real server on a temporary home and random port (`server/tests/stage_server.py`, fake sessions) and checks the round trip, speech, the drive panel and screen widths in a browser. `PYTHON` (default `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS` (screenshot folder)
 
 ## Voice (TTS)
@@ -173,7 +227,7 @@ The character **reads its lines aloud** with [ZONOS3-Mini](https://huggingface.c
 - Two engines speaking the same v2 API: **device** (in-browser WebGPU, upstream `servers/web` `engine.js` in a worker, ~1 GB of model shards on first load, cached; served from `/stage-tts/engine` and `/stage-tts/models`) and **host** (Cardinal proxies `/api/stage/tts/v2/*` to a local CPU `zonos3-server`, chunks passed through unbuffered)
 - Mode (per browser): **auto** (device if WebGPU is real hardware with enough buffer limits and a bench line runs at RTF ≤ 0.6, host meanwhile/otherwise), device, host, off. The panel shows the active engine, voice, TTFA and RTF
 - Lines are generated in order while earlier lines play. Stopping playback or replacing the character cancels queued audio and in-flight generation. Speech, typed input and new turns leave playback running.
-- Voice design dialog: default voices (preview), slerp blends, upload or record a reference (mono 44.1 kHz, ≤ 30 s), language, speaker mode, `condition_values` (speaking rate, loudness), temperature, speaker CFG, seed, steering controls when the engine has a bundle; "character speaks" test line; **save** to the server store (`~/.cardinal/stage-tts/voices/<id>/voice.json` + `reference.wav` + 192-d embedding), set as the character voice, edit, delete. Both engines use saved voices (default → same id; blend → embedding `.npy`; clip → the wav on host, the embedding on device), re-registering after an engine restart
+- Voice design dialog: default voices (preview), slerp blends, upload or record a reference (mono 44.1 kHz, ≤ 30 s), language, speaker mode, `condition_values` (speaking rate, loudness), temperature, speaker CFG, seed, steering controls when the engine has a bundle; "character speaks" test line; **save** to the server store (`~/.cardinal/stage-tts/voices/<id>/voice.json` + `reference.wav` + 192-d embedding), set as the current channel's character voice, edit, delete. Each channel can have its own voice: claude uses the default (`active`), agy and codex follow it unless set (`PUT /api/stage/voices/active/{agy|codex}`, stored as `by_channel` in `active.json`); a reply is always read in the voice of the channel it came from. Both engines use saved voices (default → same id; blend → embedding `.npy`; clip → the wav on host, the embedding on device), re-registering after an engine restart
 - Config: `CARDINAL_STAGE_TTS_URL` (default `http://127.0.0.1:1919`, empty = off), `CARDINAL_STAGE_TTS_CMD` / `CARDINAL_STAGE_TTS_CWD` (Cardinal starts/stops zonos3-server), `CARDINAL_STAGE_TTS_ENGINE`, `CARDINAL_STAGE_TTS_MODELS`, `CARDINAL_STAGE_TTS_VOICES`
 - Not verified on a real GPU yet (the test box only gave headless Chrome SwiftShader; the device path was checked functionally there)
 
@@ -240,14 +294,15 @@ Named by showing each one. The admin prompt has the same list.
 
 ## Embedding in the Cardinal tile view
 
-In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (or `🎭 스테이지` in a pane's dropdown) to show the Stage next to session panes. It embeds `/stage?embed=1` in an `iframe`, so it works the same; only the link back to Cardinal is hidden. See [Web UI](web-ui.en.md).
+In the console's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (or `🎭 스테이지` in a pane's dropdown) to show the Stage next to session panes. It embeds `/?embed=1` in an `iframe`, so it works the same; only the link to the console is hidden. See [Web UI](web-ui.en.md).
 
 ## Install as an app (PWA)
 
-`/stage` is a PWA (the main page `/` installs separately the same way: `web/public/cardinal.webmanifest`, same service worker): Android Chrome and others offer "Install app / Add to Home screen" (it then opens `/stage` without the address bar).
+The Stage is a PWA (the console `/console` installs separately the same way: `web/public/cardinal.webmanifest`, same service worker): Android Chrome and others offer "Install app / Add to Home screen" (it then opens the Stage without the address bar).
 
 - **Installs only over HTTPS or `localhost`** (browser rule). A plain-http address such as `http://wgnw.worker.ai:16050` works as a normal page only. To use it on a phone, serve it over HTTPS (e.g. Tailscale serve/funnel, Cloudflare Tunnel)
-- Metadata: `web/public/stage.webmanifest` (name, `start_url=/stage`, `scope=/stage` so it doesn't overlap the main app, `display=standalone`, theme colour, 192/512/maskable icons); the iOS `apple-touch-icon.png` and meta tags are in `stage.html`
+- Metadata: `web/public/stage.webmanifest` (name, `start_url=/`, `scope=/`, `display=standalone`, theme colour, 192/512/maskable icons); the iOS `apple-touch-icon.png` and meta tags are in `web/index.html`
+- Apps installed before the move: the `id`s are unchanged (`/stage`, and `/` for the console), so they stay the same apps. A previously installed console app (Cardinal) starts at `/`, so it shows the Stage first; open the console once in it and the browser picks up the new start address (`/console`)
 - `web/public/sw.js`: a service worker for installability. It caches only the hashed `/assets/*` and icons; pages, API, websockets and `/stage-assets` always go to the network (so server state and tokens are never stale). Rebuilt code gets new hashes and is fetched fresh
 - It does not work offline (it needs the server); the worker only makes it installable
 
@@ -255,7 +310,7 @@ In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (o
 
 [`mobile/`](../mobile/README.md) (Korean). Loads this same page, but keeps listening and speaking with the screen off while voice is in use. Browsers and the PWA may stop when the screen turns off. The page only tells the app whether the mic, a pending reply or playback is active, and which channel is on screen (`stage-page/app.ts`).
 
-Replies and `router_send` messages also arrive as heads-up notifications while the app is closed. A service in the app connects to the same `/ws/stage` as this page; Google push is not used. Tapping one opens that channel, as `/stage?channel=<channel>` does. [mobile/README.md](../mobile/README.md) lists when they do not arrive (for example after a force stop).
+Replies and `router_send` messages also arrive as heads-up notifications while the app is closed. A service in the app connects to the same `/ws/stage` as this page; Google push is not used. Tapping one opens that channel, as `/?channel=<channel>` does (the app still opens `/stage?channel=…` and the server redirects it). [mobile/README.md](../mobile/README.md) lists when they do not arrive (for example after a force stop).
 
 ## Echo of what you sent
 
@@ -265,16 +320,16 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 
 | File | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
+| `web/index.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `attach.ts` input attachments, `files.ts` drop and paste, `viewer.ts` preview window, `modal.ts` stacked windows, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/` | `route.ts` opens and closes microphones and picks media or call output, `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |
-| `web/vite.config.ts` | `stage.html` build input, dev server `/stage-assets` proxy |
+| `web/vite.config.ts` | `index.html` (Stage) and `console.html` (console) build inputs, `/stage` → `/` (with launch.sh vite serves the pages), dev server `/stage-assets` proxy |
 | `server/cardinal_server/channel/stage_adapter.py` | the stage channel adapter: sending, attachments, connection state, history for the page |
 | `server/cardinal_server/stage.py` | default routes, importing old history |
-| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/files/…`, `/api/stage/admin/revive`, `/stage`, `/stage-assets/…` |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/uploads`, `/api/stage/drive/…`, `/api/stage/files/…` (old attachments), `/api/stage/admin/revive`, `/`, `/console`, `/stage` (redirect), `/stage-assets/…` |
 | `server/cardinal_server/sdk.py`, `src/session.ts` | stage rules and expression list in the admin prompt |
-| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS` |
+| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_UPLOADS`, `CARDINAL_STAGE_MAX_FILE_MB` |
 
 ## Tested
 

@@ -1,9 +1,10 @@
 // 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)마다 채널 하나 (claude → 아로나, agy → 프라나, codex → 코덱스).
 // 슬랙·디스코드처럼 라우트로 이어진 세션과 메시지만 주고받음 (/ws/stage, docs/stage.md)
-import { ApiError, api, authUrl, currentToken, storedToken, wsUrl } from '../api';
+import { ApiError, api, authUrl, currentToken, storedToken, wsUrl, type StageUpload } from '../api';
 import { BackgroundLayer, CharacterStage, SpineRenderer, unlockAudio, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
 import { appChannel, onAppChannel, takeUrlChannel } from './app';
+import { mountAttach } from './attach';
 import { mountConsole } from './console';
 import { createChat, type Chat, type ChatFile, type Row } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
@@ -12,10 +13,11 @@ import { ReplyHistory, type Line } from './lines';
 import { mountMic, setPlayback, setReplying } from './mic';
 import { createNotifier } from './notify';
 import { pranaCharacter, pranaEmotion, pranaModel } from './prana';
-import { unlockMedia } from '../asr/route';
+import { mediaReady, playingMedia, unlockMedia } from '../asr/route';
 import { TtsManager } from './tts/manager';
 import { mountTts } from './tts/panel';
 import { stagePlayer, type PcmInput } from './tts/player';
+import { mountViewer, plainClick } from './viewer';
 import './stage.css';
 
 const READ_ALL_KEY = 'cardinal.stage.readAll';
@@ -207,6 +209,13 @@ function setStatus(kind: 'ok' | 'off', text: string) {
   statusText.textContent = text;
 }
 
+/** 첫 화면인데 토큰이 없음: 입력은 콘솔이 받으므로 그 링크가 보이게. 콘솔을 닫으면 새 토큰으로 다시 시작함 */
+function needToken() {
+  setStatus('off', '토큰 필요');
+  chatLink.textContent = '콘솔에서 토큰 입력';
+  panelToggle.set(true);
+}
+
 // ---- 음성 (ZONOS3-Mini 스트리밍 TTS, docs/stage.md "목소리") ----
 const tts = new TtsManager();
 void tts.init();
@@ -218,7 +227,8 @@ let stage: CharacterStage | null = null;
 let mountedAgent: AdminAgent | null = null;
 let stageReady: Promise<void> = Promise.resolve();
 let speechGen = 0; // hush/교체 시 이전 대기 대사 무효화
-let waiting = 0; // 캐릭터 준비를 기다리는 대사
+let waiting = 0; // 캐릭터 준비나 미리보기 재생이 끝나기를 기다리는 대사
+let clip: { idle: Promise<void>; end: () => void } | null = null; // 미리보기에서 영상·음성이 소리를 내는 중
 
 function updatePlaybackButtons() {
   const busy = waiting > 0 || !!stage?.agent.busy;
@@ -276,25 +286,27 @@ function switchCharacter(agent: AdminAgent) {
 }
 
 /** 대사 한 줄: 캐릭터 전환 중이면 준비된 뒤 재생, 말할 수 있으면 음성도 같이 */
-async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[] }) {
+async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[]; channel?: AdminAgent }) {
   const { text, emotion } = line;
-  const { preview, reply } = options ?? {};
+  const { preview, reply, channel = activeAgent } = options ?? {};
   const gen = speechGen;
   waiting++;
   updatePlaybackButtons();
   await stageReady;
+  while (clip && (preview || tts.enabled)) await clip.idle; // 영상과 겹쳐 말하지 않음
   if (gen !== speechGen || !stage) {
     await preview?.stream.cancel().catch(() => {});
     return;
   }
   waiting--;
-  const audio = preview ?? tts.line(text, reply && { reply, line });
+  const audio = preview ?? tts.line(text, channel, reply && { reply, line });
   const result = await stage.agent.play({ text, emotion, audio, holdMs: audio ? TTS_HOLD_MS : undefined });
   if (result.interrupted && preview && !preview.stream.locked) await preview.stream.cancel().catch(() => {});
 }
 
 unlockMedia();
-mountTts($('tts'), tts, (text, audio) => void say({ text, emotion: null }, { preview: audio }));
+const voiceChannels = ADMIN_AGENTS.map((id) => ({ id, label: PROFILES[id].shortLabel }));
+mountTts($('tts'), tts, voiceChannels, (text, audio) => void say({ text, emotion: null }, { preview: audio }));
 
 stopPlayback.addEventListener('click', () => {
   hush();
@@ -348,8 +360,8 @@ function renderChannels() {
   const cur = channels[activeAgent];
   adminReviveBtn.hidden = !cur || cur.connected || !admins[activeAgent];
   const name = cur?.sessions[0];
-  chatLink.href = name ? `/#s=${encodeURIComponent(name)}` : '/';
-  chatLink.textContent = name ? `${name} 열기` : '카디널';
+  chatLink.href = name ? `/console#s=${encodeURIComponent(name)}` : '/console';
+  chatLink.textContent = name ? `${name} 열기` : '콘솔';
   if (cur) setStatus(cur.connected ? 'ok' : 'off', cur.connected ? '연결됨' : '연결된 세션 없음');
 }
 
@@ -357,6 +369,7 @@ function selectChannel(a: AdminAgent) {
   activeAgent = a;
   unread.delete(a);
   appChannel(a);
+  tts.setChannel(a);
   switchCharacter(a);
   renderChannels();
   updatePlaybackButtons();
@@ -378,6 +391,7 @@ function awaitReply(on: boolean) {
   if (on) awaiting = window.setTimeout(() => setReplying(false), REPLY_WAIT_MS);
 }
 
+const withAuth = (files: ChatFile[]) => files.map((f) => ({ ...f, url: authUrl(f.url) }));
 const shownText = (text: string) => text.replace(/\[emo:\d{1,2}\]\s*/g, '').trim();
 
 /** 메시지 한 줄 그리기. 지난 기록과 실시간이 같이 씀 */
@@ -385,12 +399,12 @@ function draw(a: AdminAgent, m: StageMessage) {
   seen.add(m.id);
   const { chat } = views[a];
   if (m.from === 'user') {
-    const row = chat.add('me', m.text);
+    const row = chat.add('me', m.text, undefined, withAuth(m.files));
     eventRows.set(m.id, { row, status: m.delivery?.status });
     if (m.delivery?.status === 'failed') showDelivery(row, m.delivery);
     return;
   }
-  const files = m.files.map((f) => ({ ...f, url: authUrl(f.url) }));
+  const files = withAuth(m.files);
   const text = shownText(m.text);
   if (text || files.length) chat.add('admin', text, PROFILES[a].character.name, files);
 }
@@ -417,12 +431,13 @@ function onStageMessage(a: AdminAgent, m: StageMessage, clientId?: string) {
     unread.add(a);
     renderChannels();
   }
-  if (a === activeAgent || readAll.checked) for (const line of lines) void say(line, { reply: lines });
+  if (a === activeAgent || readAll.checked) for (const line of lines) void say(line, { reply: lines, channel: a });
   updatePlaybackButtons();
 }
 
 function onHello(m: any) {
   admins = m.admins ?? {};
+  if (m.upload) attach.setLimits(m.upload);
   // 다시 붙었을 때도 서버 기록으로 새로 그림 (끊긴 사이 온 말까지. 소리로는 안 읽음)
   seen = new Set();
   sentRows.clear();
@@ -499,8 +514,8 @@ function connectStage() {
     sock.onclose = (e) => {
       ws = null;
       awaitReply(false);
-      setStatus('off', e.code === 4401 ? '토큰 필요 (메인 화면에서 입력)' : '연결 끊김 · 다시 붙는 중');
-      if (e.code === 4401) return;
+      if (e.code === 4401) return needToken();
+      setStatus('off', '연결 끊김 · 다시 붙는 중');
       setTimeout(open, retry);
       retry = Math.min(retry * 2, 15000);
     };
@@ -520,16 +535,36 @@ function sendWs(payload: Record<string, unknown>): boolean {
   return true;
 }
 
-// 보냈으면 true (입력창 비우기용)
-function sendText(text: string): boolean {
+const attach = mountAttach($('say-files'), $('say-attach'), $<HTMLInputElement>('say-file'), input);
+
+function post(channel: AdminAgent, text: string, files: StageUpload[] = []): boolean {
   const id = newId();
-  if (!sendWs({ type: 'send', text, id, client_id: id })) return false;
-  const { chat } = views[activeAgent];
-  sentRows.set(id, chat.add('me', text));
+  if (!sendWs({ type: 'send', channel, text, attachments: files.map((f) => f.path), id, client_id: id })) return false;
+  const { chat } = views[channel];
+  sentRows.set(id, chat.add('me', text, undefined, withAuth(files)));
   chat.toBottom();
-  awaitReply(true);
-  showEcho(text);
+  if (channel === activeAgent) awaitReply(true);
+  showEcho([text, files.length && `📎 ${files.length}개`].filter(Boolean).join(' '));
   return true;
+}
+
+/** 글이나 음성으로 한 말. 붙여 둔 파일이 있으면 같이 감. 보냈으면 true (입력창 비우기용) */
+function sendText(text: string): boolean {
+  if (!attach.ready) return post(activeAgent, text);
+  if (ws?.readyState !== WebSocket.OPEN) {
+    note('서버에 안 붙어 있어요');
+    return false;
+  }
+  void sendWithFiles(activeAgent, text);
+  return true;
+}
+
+async function sendWithFiles(channel: AdminAgent, text: string) {
+  const up = await attach.upload(channel).catch(() => null); // 이유는 칩 아래에 나옴
+  if (up && post(channel, text, up.files)) return up.done();
+  // 못 보냄: 파일은 입력창에 남아 있으니 한 말도 되돌려 놓음
+  input.value = [text, input.value.trim()].filter(Boolean).join('\n');
+  fitInput();
 }
 
 function openChannel(a: AdminAgent) {
@@ -547,15 +582,31 @@ const consoleOverlay = mountConsole($('console'), () => {
   if (stored && stored !== token) location.reload();
 });
 chatLink.addEventListener('click', (e) => {
-  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (!plainClick(e)) return;
   e.preventDefault();
   consoleOverlay.open(channels[activeAgent]?.sessions[0] ?? null);
+});
+
+// 대화 첨부·드라이브 파일 미리보기. 영상·음성 소리가 나는 동안은 답변 음성과 같은 규칙으로 마이크를 쉬고(스피커 소리를 안 받아 적게),
+// 읽던 답변은 멈추고(↻ 로 다시 들음) 그사이 온 답변은 재생이 멈춘 뒤에 읽는다
+const viewer = mountViewer($('viewer'), (on) => {
+  if (on) {
+    let end!: () => void;
+    clip = { idle: new Promise((resolve) => (end = resolve)), end };
+    setPlayback(true, 'media');
+    hush();
+    return playingMedia() ? mediaReady() : undefined;
+  }
+  setPlayback(false, 'media');
+  clip?.end();
+  clip = null;
 });
 
 // 앱의 답변 알림을 눌러 들어옴: 그 채널로 바꾸고, 온 글을 바로 읽게 대화 패널을 엶
 onAppChannel((a) => {
   if (!isAdminAgent(a)) return;
   consoleOverlay.close();
+  viewer.close();
   openChannel(a);
   panelToggle.set(true);
 });
@@ -569,7 +620,7 @@ adminReviveBtn.addEventListener('click', () => {
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (text && sendText(text)) {
+  if ((text || attach.ready) && sendText(text)) {
     input.value = '';
     fitInput();
   }
@@ -600,7 +651,7 @@ api.health().then(
   },
   (e) => {
     selectChannel(isAdminAgent(urlChannel) ? urlChannel : 'claude');
-    if (e instanceof ApiError && e.status === 401) setStatus('off', '토큰 필요 (메인 화면에서 입력)');
+    if (e instanceof ApiError && e.status === 401) needToken();
     else {
       setStatus('off', '서버에 못 붙음 · 다시 붙는 중');
       connectStage();

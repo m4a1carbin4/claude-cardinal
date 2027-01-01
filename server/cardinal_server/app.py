@@ -3,7 +3,7 @@
 - 세션 제어: cardinal CLI 호출 (로직은 CLI 한 곳)
 - 세션 기록: ~/.cardinal 파일 → SQLite 수집
 - 웹 터미널: /ws/term/<이름>
-- 메시지 채널: 스테이지(/stage) + 디스코드(DISCORD_TOKEN 있으면) + 슬랙(SLACK_BOT_TOKEN + SLACK_APP_TOKEN 있으면) + local, 라우트 따라 세션에 전달, cardinal reply 로 답장
+- 메시지 채널: 스테이지(메인 화면 /) + 디스코드(DISCORD_TOKEN 있으면) + 슬랙(SLACK_BOT_TOKEN + SLACK_APP_TOKEN 있으면) + local, 라우트 따라 세션에 전달, cardinal reply 로 답장
 - SDK 모드(--sdk): tmux 없이 서버 안에서 Claude Agent SDK 세션을 돌림 (backend=sdk). 채널·라우트는 같이 씀
 - 웹드라이브: 사람과 세션이 같이 쓰는 파일 공간 (/api/drive, 세션마다 /sessions/<이름>, drive.py)
 """
@@ -22,14 +22,14 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import terminal
 from .admin import AdminManager
 from .channel.base import InboundAttachment, InboundMessage, OutboundFile
 from .channel.local_adapter import LocalAdapter
-from .channel.stage_adapter import STAGE_CHANNELS, StageAdapter, check_route as check_stage_route
+from .channel.stage_adapter import MAX_FILES as STAGE_MAX_FILES, STAGE_CHANNELS, StageAdapter, check_route as check_stage_route
 from .cli import Cli, CliError
 from .config import REPO_ROOT, Settings, load
 from .db import DB
@@ -273,7 +273,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = DB(settings.db_path)
     cli = Cli(settings)
     events_hub, channel_hub, stage_hub = Hub(), Hub(), Hub()
-    stage = StageAdapter(db, settings.stage_files, stage_hub.publish)
     # 만들고 참조를 안 들고 있으면 태스크가 끝나기 전에 GC 로 사라질 수 있음
     bg_tasks: set[asyncio.Task] = set()
 
@@ -300,6 +299,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 웹드라이브. 파일이 바뀌면 웹 UI 가 그 폴더를 다시 읽게 알림
     drive = Drive(settings.drive, settings.drive_max_upload, drive_changed)
+    stage = StageAdapter(db, settings.stage_files, drive, settings.stage_uploads, settings.stage_max_file, stage_hub.publish)
 
     def ensure_drive_dirs() -> None:
         # 모든 세션은 자기 드라이브 폴더가 있음 (CLI 로 직접 만든 세션도 수집되면 여기서 생김)
@@ -506,11 +506,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ---------- 페이지 ----------
 
+    def web_page(name: str):
+        page = WEB_DIST / name
+        return FileResponse(page) if page.is_file() else HTMLResponse(NOT_BUILT)
+
     # 웹 UI. 정적 파일엔 비밀이 없어서 토큰 없이 내려줌 (API/웹소켓은 토큰 필요)
     @app.get("/", include_in_schema=False)
     async def index():
-        page = WEB_DIST / "index.html"
-        return FileResponse(page) if page.is_file() else HTMLResponse(NOT_BUILT)
+        """메인 화면: 스테이지 (docs/stage.md)"""
+        return web_page("index.html")
+
+    @app.get("/console", include_in_schema=False)
+    async def console_page():
+        """세션 콘솔 (docs/web-ui.md). 스테이지 위에 덮일 때도 이 주소"""
+        return web_page("console.html")
+
+    @app.get("/stage", include_in_schema=False)
+    async def old_stage_page(request: Request):
+        """스테이지가 / 로 오기 전 주소. 설치된 안드로이드 앱과 북마크가 씀 → ?token=·?channel= 을 그대로 들고 / 로"""
+        return RedirectResponse("/" + (f"?{request.url.query}" if request.url.query else ""), 307)
 
     @app.get("/api/health", dependencies=api)
     async def health():
@@ -993,6 +1007,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         admin = admin_status()
         return {"type": "hello", "channels": stage.channels(), "history": stage.history(),
                 "active": (admin or {}).get("active") or STAGE_CHANNELS[0],
+                "upload": {"max_files": STAGE_MAX_FILES, "max_bytes": stage.max_file_bytes},
                 "admins": {a: admin_mgr.session_name(a) for a in STAGE_CHANNELS} if admin_mgr.enabled else {}}
 
     async def stage_revive(agent: str) -> None:
@@ -1017,11 +1032,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/stage/files/{mid}/{index}", dependencies=api)
     async def stage_file(mid: str, index: int, download: bool = False):
-        """세션이 스테이지로 보낸 첨부"""
+        """세션이 스테이지로 보낸 첨부 (드라이브에 두기 전의 기록)"""
         f = stage.file_path(mid, index)
         if not f:
             raise HTTPException(404, "not found")
-        name = f.name.split("_", 1)[1]
+        return chat_file(f, f.name.split("_", 1)[1], download)
+
+    @app.get("/api/stage/drive/{path:path}", dependencies=api)
+    async def stage_drive_file(path: str, download: bool = False):
+        """채팅에 붙은 드라이브 파일"""
+        f = drive_call(drive.file, "/" + path)
+        return chat_file(f, f.name, download)
+
+    @app.post("/api/stage/uploads", status_code=201, dependencies=api)
+    async def stage_upload(channel: str = Form(...), files: list[UploadFile] = File(...)):
+        """말에 붙일 파일을 드라이브의 받은 파일 폴더에 저장. 돌려받은 path 를 /ws/stage send 의 attachments 로"""
+        try:
+            return await stage.save_inbound(channel, [(f.filename or "file", f.read) for f in files])
+        except DriveError as e:
+            raise HTTPException(413 if "너무 큼" in str(e) else 400, str(e))
+        except OSError as e:
+            raise HTTPException(400, f"저장 실패: {e}")
+
+    def chat_file(f: Path, name: str, download: bool) -> FileResponse:
         kind = mimetypes.guess_type(name)[0] or ""
         # html·svg 를 바로 열면 이 페이지 권한으로 스크립트가 돌 수 있음 → 그림·소리·영상·PDF 만 바로 보기
         inline = not download and kind != "image/svg+xml" and (kind.startswith(("image/", "audio/", "video/")) or kind == "application/pdf")
@@ -1029,10 +1062,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.websocket("/ws/stage")
     async def ws_stage(ws: WebSocket):
-        """스테이지(/stage) 채널에 붙기.
+        """스테이지 채널에 붙기.
         받음: {"type":"hello","channels","history","active","admins"}, {"type":"channels"},
               {"type":"message","channel","message"}, {"type":"delivery"}, {"type":"drive","path"}, {"type":"result","id","ok"}
-        보냄: {"type":"send","channel","text","client_id","id"}, {"type":"select","channel"}, {"type":"revive","channel"}"""
+        보냄: {"type":"send","channel","text","attachments":[<드라이브 경로>],"client_id","id"}, {"type":"select","channel"}, {"type":"revive","channel"}"""
         if not await ws_auth(ws):
             return
         tasks: set[asyncio.Task] = set()
@@ -1045,11 +1078,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise ValueError(f"모르는 스테이지 채널: {channel or '(없음)'}")
                 if kind == "send":
                     text = str(cmd.get("text") or "").strip()
-                    if not text:
+                    files = stage.inbound_attachments(channel, cmd.get("attachments") or [])
+                    if not text and not files:
                         raise ValueError("보낼 내용이 비어 있음")
                     admin_mgr.select(channel)
                     ev = await router.handle(InboundMessage(
-                        platform="stage", content=text, channel_id=channel, channel_name=channel, author="사용자",
+                        platform="stage", content=text, channel_id=channel, channel_name=channel, author="사용자", attachments=files,
                         message_id=f"web:{str(cmd.get('client_id') or '')[:64]}"))
                     out["data"] = {"event_id": ev["id"], "matched": ev["matched"]}
                 elif kind == "select":
@@ -1074,11 +1108,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 t.add_done_callback(tasks.discard)
 
         await subscribe(ws, stage_hub, stage_hello(), on_text)
-
-    @app.get("/stage", include_in_schema=False)
-    async def stage_page():
-        page = WEB_DIST / "stage.html"
-        return FileResponse(page) if page.is_file() else HTMLResponse(NOT_BUILT)
 
     # 캐릭터·배경 파일. 저작권 있는 게임 리소스라 저장소에 안 넣고 CARDINAL_STAGE_ASSETS 에서 내려줌.
     # spine 로더가 헤더를 못 붙여서 토큰은 쿼리 말고 쿠키(cardinal_token, 스테이지 페이지가 심음)로도 받음
@@ -1145,7 +1174,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tts.set_active(body.id)
         except TtsError as e:
             raise tts_err(e)
-        return {"active": tts.active()}
+        return {"active": tts.active(), "by_channel": tts.by_channel()}
+
+    # 채널별 목소리 (agy·codex). 경로를 나눠서 이걸 모르는 옛 서버가 기본 목소리를 바꿔 버리지 않게 함
+    @app.put("/api/stage/voices/active/{channel}", dependencies=api)
+    async def stage_voice_channel(channel: str, body: ActiveVoiceIn):
+        try:
+            tts.set_active(body.id, channel)
+        except TtsError as e:
+            raise tts_err(e)
+        return {"active": tts.active(), "by_channel": tts.by_channel()}
 
     @app.get("/api/stage/voices/{vid}/clip", dependencies=api)
     async def stage_voice_clip(vid: str):

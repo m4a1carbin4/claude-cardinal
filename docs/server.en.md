@@ -72,11 +72,13 @@ SLACK_BOT_TOKEN=xoxb-… SLACK_APP_TOKEN=xapp-… uv run cardinal-server   # wit
 | --- | --- | --- |
 | `CARDINAL_HOME` | `~/.cardinal` | shared with the CLI; passed through when the server calls the CLI |
 | `CARDINAL_WORKSPACE` | `~/.cardinal/workspace` | session working dir (used by the CLI) |
+| `CARDINAL_ADMIN_HOME` | `$CARDINAL_HOME/admin` | fixed working dir of the tmux admin sessions: rules and work records ([admin session](admin-session.en.md)) |
 | `CARDINAL_DB` | `$CARDINAL_HOME/cardinal.db` | |
 | `CARDINAL_HOST` / `CARDINAL_PORT` | `127.0.0.1` / `7878` | also `--host`, `--port` |
 | `CARDINAL_TOKEN` | unset | if set, all HTTP/WS need `?token=` or `Authorization: Bearer` |
 | `CARDINAL_IDE_HOST` | none | SSH target the web UI's "Open in VS Code" uses to open remotely (`user@host` or a `~/.ssh/config` alias). Served as `ide_host` in `/api/health`. Ignored if it has unusual characters |
 | `CARDINAL_CLI` | `<repo>/bin/cardinal` | |
+| `CARDINAL_STAGE_UPLOADS` / `CARDINAL_STAGE_MAX_FILE_MB` | `/stage-uploads` / `10` | drive folder for files sent over the Stage, and the per-file limit for what a person attaches. [Stage](stage.en.md#sending-and-receiving-files) |
 | `DISCORD_TOKEN` | unset | unset → Discord off, local channel only. With a bad token an error is logged (`디스코드 연결 실패 …`) and only Discord is off. Check with `GET /api/health` |
 | `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | unset | both set → Slack channel (Socket Mode). Wrong → only Slack is off. [Slack channel](slack.en.md) |
 
@@ -502,7 +504,7 @@ Full DDL in `db.py:SCHEMA`. Column meanings:
 
 ### channel_events / deliveries / replies
 
-- `channel_events`: `(id evt_…, platform, channel_id, channel_name, guild, message_id, author, content, attachments JSON, received_at)`. Each `attachments` item: `{filename, size, content_type, url, local_path | error}`.
+- `channel_events`: `(id evt_…, platform, channel_id, channel_name, guild, message_id, author, content, attachments JSON, received_at)`. Each `attachments` item: `{filename, size, content_type, url, local_path | error}` (Stage items also have `drive_path`).
 - `deliveries`: `(event_id, session_id, route_id, status pending|sent|failed, error, delivered_at)`. `delivered_at` is when the status last changed.
 - `replies`: `(event_id, session_id, source tool|auto, text, files JSON, status, error, external_ids JSON, created_at)`.
 
@@ -563,11 +565,14 @@ Full DDL in `db.py:SCHEMA`. Column meanings:
 | DELETE | `/api/routes/<id>` | DB |
 | POST | `/api/sessions/<name>/interrupt`, `/restart` | SDK sessions: interrupt the turn / restart continuing the conversation (`{resume, sdk}`). See [SDK mode](sdk-mode.en.md) |
 | GET/POST | `/api/sessions/<name>/pending[/<id>]`, `/mcp[/<server>]`, `/model`, `/permission-mode`, `/context`, `/turns` | SDK sessions: pending questions/permissions, MCP status, model·permission mode, context usage, turn log. See [SDK mode](sdk-mode.en.md) |
-| GET | `/api/bus?limit=&session=&thread=` | messages on the default session-to-session channel (session channel) + delivery results. Web UI `/#bus` |
+| GET | `/api/bus?limit=&session=&thread=` | messages on the default session-to-session channel (session channel) + delivery results. Web UI `/console#bus` |
 | GET | `/api/channel/posts?limit=` | what sessions sent straight to a channel with `router_send` ([Cardinal MCP](mcp.en.md#posting-to-a-channel-directly-router_send)) |
 | GET | `/api/events/<id>/history?session=&n=&scope=` | the n channel messages before that event (capped by the route's `history`; Slack is queried directly and attachments are downloaded). See [Cardinal MCP](mcp.en.md#channel-event-history-event_history) |
 | WS | `/ws/sdk/<name>` | live SDK session conversation (also takes commands) |
-| GET | `/stage`, `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | the stage page, voices and TTS. See [Stage](stage.en.md) |
+| GET | `/` | the main page: the Stage. See [Stage](stage.en.md) |
+| GET | `/console` | the session console page. See [Web UI](web-ui.en.md) |
+| GET | `/stage` | the Stage's old address. Redirects to `/` with the query intact (307) |
+| GET | `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | stage state and attachments, character resources, voices and TTS. See [Stage](stage.en.md) |
 | GET | `/api/health` | `{ok, channels: {local, discord, slack: off/connecting/ready/failed: …}, sessions, sdk, admin, ide_host}` |
 | GET | `/api/events?limit=` | DB channel events + deliveries + replies |
 | POST | `/api/channel/inbound` | Flow C (local) |

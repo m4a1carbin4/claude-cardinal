@@ -2,9 +2,16 @@
 
 [English](stage.en.md) · 관련: [관리자 세션](admin-session.md), [서버의 채널·라우트](server.md), [카디널 MCP](mcp.md)
 
-`/stage` 페이지. 화면 가득 캐릭터와 배경이 나오고, 캐릭터 아래 입력창에 쓴 말이 슬랙·디스코드 메시지처럼 **라우트를 거쳐 세션에 이벤트로** 감. 세션이 `reply`·`router_send` 로 보낸 글이 캐릭터 말풍선과 음성으로 나오고 문단마다 표정이 바뀜. 캐릭터 모듈은 BA-REA(Character Stage)에서 가져옴.
+카디널의 메인 화면 (`/`). 화면 가득 캐릭터와 배경이 나오고, 캐릭터 아래 입력창에 쓴 말이 슬랙·디스코드 메시지처럼 **라우트를 거쳐 세션에 이벤트로** 감. 세션이 `reply`·`router_send` 로 보낸 글이 캐릭터 말풍선과 음성으로 나오고 문단마다 표정이 바뀜. 캐릭터 모듈은 BA-REA(Character Stage)에서 가져옴.
 
-메인 화면 위쪽 `스테이지` 칩을 누르면 새 탭으로 열림 (관리자 세션이 있을 때만 보임).
+세션을 직접 다루는 [콘솔](web-ui.md)은 `/console` 이고, 대화 패널 위 링크를 누르면 스테이지 위에 덮여 열림 (아래 "카디널 콘솔 오버레이"). 토큰이 필요한데 없으면 그 링크가 `콘솔에서 토큰 입력` 으로 바뀜.
+
+| 주소 | |
+| --- | --- |
+| `/` | 스테이지. `?channel=<채널>` 이면 그 채널로, `?embed=1` 이면 콘솔 링크를 숨김 |
+| `/console` | 콘솔. `#s=<세션>`·`#channel`·`#bus`·`#drive` 로 화면 고르기 |
+| `/stage` | 옛 스테이지 주소. 쿼리를 그대로 들고 `/` 로 넘어감 (설치된 안드로이드 앱·북마크용) |
+| `/#s=<세션>` 등 | 콘솔이 `/` 에 있던 때의 북마크. 페이지가 `/console#…` 로 넘김 |
 
 ## 리소스 준비 (저장소에 없음)
 
@@ -45,7 +52,49 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 5. 지난 대화는 `event_history` 로 채널별로 봄: 받은 말, 답장, 먼저 보낸 말. 다른 채널 대화는 안 섞임
 6. 답 → 대사: 코드 블록은 "(코드는 대화 탭에서)"로 바꾸고, 표·가로줄은 빼고, 마크다운 기호를 지우고, 문단마다 한 덩어리(160자 넘으면 문장 끝에서 자름). `[emo:NN]`은 그 문단부터 표정 번호
 
-페이지가 닫혀 있을 때 온 글은 기록에 남아 다음에 열 때 나옴 (소리로는 안 읽음). 첨부는 그림이면 바로, 나머지는 링크로 나오고 `~/.cardinal/outbox/stage/` 에 둠.
+페이지가 닫혀 있을 때 온 글은 기록에 남아 다음에 열 때 나옴 (소리로는 안 읽음). 첨부는 아래 [파일 주고받기](#파일-주고받기).
+
+### 파일 주고받기
+
+주고받은 파일은 모두 웹드라이브의 정해진 폴더에 남는다. 드라이브 패널·콘솔·세션의 `drive_*` 도구에서 그대로 보임.
+
+```
+/stage-uploads/                       CARDINAL_STAGE_UPLOADS 로 바꿈 (드라이브 경로)
+  in/<채널>/<YYYY-MM-DD>/<이름>         사람 → 세션
+  out/<채널>/<YYYY-MM-DD>/<이름>        세션 → 사람
+```
+
+날짜는 서버 컴퓨터 시각. 같은 이름이 있으면 `a (1).png` 처럼 번호를 붙이고, 이름에 섞인 경로는 떼어 냄. 저절로 지워지지는 않음.
+
+**보내기 (사람 → 세션)**: 입력창의 📎, 끌어다 놓기(드라이브 패널 밖 어디든), 붙여 넣기. 붙인 파일은 입력창 위에 칩으로 보이고 `✕` 로 뺌. 보낼 때 올라가고, 음성으로 말해도 붙여 둔 파일이 같이 감. 글 없이 파일만도 됨. 실패하면 파일과 글이 입력창에 그대로 남음.
+
+- 한 번에 10개, 하나당 10MB(`CARDINAL_STAGE_MAX_FILE_MB`). 더 큰 파일은 드라이브 패널에 올리고 경로를 말하면 됨
+- 페이지는 `POST /api/stage/uploads`(`channel`, `files[]`)로 먼저 저장하고, 돌려받은 `path` 를 `/ws/stage` `send` 의 `attachments` 에 넣음. 그 채널의 `in/` 폴더에 있는 파일만 받음
+- 세션이 받는 이벤트에는 슬랙 첨부와 같은 줄에 드라이브 경로가 더 붙음 (드라이브는 이미 이 컴퓨터에 있어서 따로 내려받지 않음):
+
+```
+첨부 1개:
+- /home/me/.cardinal/drive/stage-uploads/in/claude/2027-01-01/화면.png (image/png, 120KB) · 드라이브 /stage-uploads/in/claude/2027-01-01/화면.png
+```
+
+**받기 (세션 → 사람)**: `reply`·`router_send` 의 `files` 로 보낸 파일(최대 10개·각 10MB, 도구의 한도). 대화에 그림은 썸네일, 나머지는 `📎 이름 (크기)` 로 나오고 누르면 [미리보기 창](#미리보기-창)으로 열림. 새 탭으로 열 때 HTML·SVG 처럼 스크립트가 돌 수 있는 파일은 받기만 함.
+
+- 링크는 `/api/stage/drive/<드라이브 경로>`. 드라이브에서 지우거나 옮긴 파일은 이름만 남음
+- 드라이브에 두기 전에 보낸 첨부는 `~/.cardinal/outbox/stage/` 에 그대로 있고 `/api/stage/files/<메시지>/<번호>` 로 계속 열림
+- `event_history` 에도 나옴: 사람이 붙인 것은 `attachments`, 세션이 보낸 것은 `files` (`drive_path` 포함)
+
+### 미리보기 창
+
+대화 첨부(보낸 것·받은 것)와 드라이브 패널의 파일은 새 탭이 아니라 스테이지 위 창에서 열린다 (`viewer.ts`). 페이지를 떠나지 않으므로 `/ws/stage`·답변 음성·계속 듣기가 이어짐.
+
+- 그림: 누르거나 `⤢` 로 원본 크기 ↔ 화면 맞춤. 같은 글(드라이브는 같은 폴더)의 그림은 `‹` `›`·화살표 키·밀기로 넘김
+- 영상·음성: 눌러야 재생되고, 닫으면 멈춤. PDF 는 그대로, 글은 2MB 까지(HTML 도 소스로). 그 밖은 이름·크기와 받기 버튼
+- `↗` 새 탭, `⬇` 받기. `Ctrl`/`⌘`/`Shift`/가운데 클릭은 전처럼 새 탭·새 창
+- 닫기: `✕`, 바깥 누르기, `Esc`, 뒤로 가기. 콘솔과 겹치면 나중에 연 것부터 닫힘
+- **영상·음성에서 소리가 나는 동안**은 답변 재생과 같은 규칙(아래 "목소리"의 출력 설정)을 따름
+  - 계속 듣기는 켜진 채 쉼(영상 소리를 받아 적지 않게). 멈추거나 끝나거나 음소거하거나 닫으면 다시 들음. 잠깐 멈춤·탐색은 0.5초까지 이어진 것으로 봄
+  - 미디어 우선 출력(폰 기본)이면 마이크를 먼저 닫고 재생해서 시작이 0.5초쯤 늦음
+  - 읽던 답변은 멈추고(`↻ 다시 재생` 으로 들음), 그사이 온 답변은 글로 먼저 보이고 소리는 재생이 멈춘 뒤에 남
 
 **라우트**: 관리자 세션이 뜰 때 서버가 자기 채널에 기본 라우트를 붙임 (모든 메시지, `history` 100, `history_source` db, `allow_send`). 다른 채널과 똑같이 웹 UI 나 `route_list` / `route_add` / `route_delete` 로 바꿈.
 
@@ -79,16 +128,19 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 - 좁은 화면(700px 이하: 폰·좁은 창·카디널 타일 칸): **처음엔 접혀 있어서** 캐릭터와 입력창만 보임. 열면 패널이 화면을 덮되 아래 입력창은 그대로 보여서, 대화를 보면서 이어 쓸 수 있음.
 - 창 크기를 바꾸거나 폰을 돌려 700px 을 넘나들면 그쪽 기본값(넓으면 열림, 좁으면 접힘)으로 바뀜.
 
-**왼쪽 드라이브 패널**: 모든 세션 폴더(`/sessions/*`)와 공용 폴더(`/shared`)를 보고 미리보기함. 그림·영상·소리·PDF·글(2MB 까지)은 패널 안에서 보이고, `↗` 새 탭, `⬇` 받기. 세션이 파일을 올리면 보고 있던 폴더가 바로 바뀜. 고치기·지우기는 카디널 드라이브 탭에서.
+**왼쪽 드라이브 패널**: 모든 세션 폴더(`/sessions/*`)와 공용 폴더(`/shared`)를 보고, 파일을 올리고, 새 폴더를 만듦. 파일을 누르면 [미리보기 창](#미리보기-창)으로 열림. 세션이 파일을 올리면 보고 있던 폴더가 바로 바뀜. 고치기·지우기는 콘솔 드라이브 탭에서.
+
+- **올리기**: `⬆ 올리기` 로 고르거나(여러 개) 패널에 끌어다 놓으면 지금 보는 폴더에 올라감. 파일마다 진행 막대가 나오고, 실패한 것만 이유와 함께 남음. 같은 이름이 있으면 `a (1).txt` 로. 폴더째로는 못 올림. 하나당 한도는 웹드라이브와 같음 (`CARDINAL_DRIVE_MAX_MB`, 기본 1024)
+- **새 폴더**: `+ 폴더` 를 누르고 이름을 넣으면 지금 폴더 안에 생김
 
 - 폭과 접히는 방식은 대화 패널과 같음. 왼쪽 위 `📁 드라이브` / `✕ 드라이브 닫기` 버튼(또는 `D`)으로 접고 염
 - 1100px 이상: 두 패널이 다 열린 채 시작하고 캐릭터는 그 사이에. 700–1100px: 대화만 열린 채 시작하고, 하나를 열면 다른 하나가 접힘 (캐릭터 자리가 없어져서). 700px 이하: 둘 다 접힌 채 시작하고, 열면 화면을 덮되 입력창은 그대로
 - 경로 검사는 웹드라이브 API 가 그대로 함 (`..`·밖을 가리키는 링크 거절). [웹드라이브](drive.md)
 
-**카디널 콘솔 오버레이**: 대화 패널 위 `<세션> 열기` 를 누르면 카디널 콘솔(`/`)이 스테이지 위에 전체 화면으로 덮임. 페이지를 옮기지 않으므로 `/ws/stage` 연결·답변 읽기·마이크·음성 인식 워커가 그대로 이어짐 (열려 있는 동안에도 듣고 말함).
+**카디널 콘솔 오버레이**: 대화 패널 위 `<세션> 열기` 를 누르면 카디널 콘솔(`/console`)이 스테이지 위에 전체 화면으로 덮임. 페이지를 옮기지 않으므로 `/ws/stage` 연결·답변 읽기·마이크·음성 인식 워커가 그대로 이어짐 (열려 있는 동안에도 듣고 말함).
 
 - 닫기: 오른쪽 위 `✕`, 뒤로 가기(안드로이드 앱 포함), 콘솔 상태 메뉴의 `스테이지`. `Ctrl`/`⌘`/`Shift`/가운데 클릭은 전처럼 새 탭·새 창
-- 콘솔은 처음 열 때 `/?embed=1#s=<세션>` 을 `iframe` 으로 한 번만 불러오고, 닫으면 숨기기만 함. 숨은 동안에도 보던 터미널 연결은 남음. 다른 채널에서 다시 열면 주소 해시만 바꿔 그 세션으로 옮겨 감
+- 콘솔은 처음 열 때 `/console?embed=1#s=<세션>` 을 `iframe` 으로 한 번만 불러오고, 닫으면 숨기기만 함. 숨은 동안에도 보던 터미널 연결은 남음. 다른 채널에서 다시 열면 주소 해시만 바꿔 그 세션으로 옮겨 감
 - 연 채로 새로고침하면 다시 열림. 콘솔에서 서버 토큰을 바꿨으면 닫을 때 스테이지를 한 번 새로 불러옴
 - 덮인 콘솔에서는 타일의 스테이지 칸을 못 엶 (스테이지가 겹치면 연결과 마이크가 둘이 됨)
 
@@ -105,7 +157,7 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 
 ## 음성 입력
 
-`/stage`에서 ⚙를 열고 **언어**와 **듣는 방식**을 고른다. 한국어 대화는 `Nemotron 3.5 Streaming 0.6B`(기본, 단일 패스 실시간 스트리밍), `한국어`, `계속 듣기`, `말끝 자동 조절`을 권장한다. 내려받는 양이나 느린 기기가 걱정되면 `TinyASR`(한국어 약 41MB)을 고른다. `미리 받기`로 선택한 모델을 먼저 준비할 수 있다. 마이크 권한은 녹음을 시작할 때 요청한다. HTTPS 또는 localhost가 필요하다.
+스테이지에서 ⚙를 열고 **언어**와 **듣는 방식**을 고른다. 한국어 대화는 `Nemotron 3.5 Streaming 0.6B`(기본, 단일 패스 실시간 스트리밍), `한국어`, `계속 듣기`, `말끝 자동 조절`을 권장한다. 내려받는 양이나 느린 기기가 걱정되면 `TinyASR`(한국어 약 41MB)을 고른다. `미리 받기`로 선택한 모델을 먼저 준비할 수 있다. 마이크 권한은 녹음을 시작할 때 요청한다. HTTPS 또는 localhost가 필요하다.
 
 | 방식 | 녹음 | 확정한 뒤 |
 | --- | --- | --- |
@@ -165,8 +217,10 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 
 ### 채널 테스트
 
-- `cd server && uv run python -m unittest discover -s tests`: 라우트 매칭, 이벤트·답장·먼저 보내기·이전 대화(MCP 도구까지), 기록 옮기기, 경로 방어
-- `cd web && pnpm build && pnpm test:stage-console`: 같은 서버로 콘솔 오버레이를 여닫는 동안 연결·마이크·인식 워커가 이어지는지, 뒤로 가기, 폰 키보드 위 키바를 검사 (음성 모델·합성·터미널은 모의, 키보드는 창 줄이기로 흉내)
+- `cd server && uv run python -m unittest discover -s tests`: 라우트 매칭, 이벤트·답장·먼저 보내기·이전 대화(MCP 도구까지), 파일 주고받기, 기록 옮기기, 경로 방어
+- `cd web && pnpm build && pnpm test:stage-console`: 같은 서버로 콘솔 오버레이와 미리보기 창을 여닫는 동안 연결·마이크·인식 워커가 이어지는지, 뒤로 가기, 폰 키보드 위 키바를 검사 (음성 모델·합성·터미널은 모의, 키보드는 창 줄이기로 흉내)
+- `cd web && pnpm build && pnpm test:stage-files`: 드라이브 패널 올리기·새 폴더, 첨부 보내기·받기(고르기·끌어다 놓기·붙여 넣기·실패), 폰 화면
+- `cd web && pnpm build && pnpm test:stage-routes`: `/`·`/console`·`/stage` 와 옛 북마크를 카디널 서버와 vite preview(launch.sh) 양쪽에서
 - `cd web && pnpm build && pnpm test:stage-channel`: 임시 홈·임의 포트에 진짜 서버를 띄우고(`server/tests/stage_server.py`, 세션은 가짜) 브라우저로 왕복·음성·드라이브 패널·화면 폭을 검사. `PYTHON`(기본 `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS`(스크린샷 폴더)
 
 ## 목소리 (TTS)
@@ -252,7 +306,7 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 - **내 음성**: 파일 올리기나 녹음(30초까지). 브라우저에서 모노 44.1kHz wav 로 바꾸고 작으면 키움. 엔진에 올려(`POST /v2/speakers`) 화자로 바꿈
 - **조절**: 언어, 화자 방식(reference: 참고 음성을 이어 말하듯 / embedding: 임베딩만), 말 빠르기·크기(`condition_values`, 체크포인트의 condition rows: `speaking_rate` UTF-8 바이트/초, `loudness` LUFS), temperature, speaker CFG, seed. 스티어링 번들(`steer.gguf`)이 있는 엔진이면 `controls` 슬라이더도 나옴 (지금 받은 모델엔 둘 다 없음)
 - **캐릭터가 말하기**: 시험 대사를 캐릭터가 입 모양까지 그대로 말함 + TTFA·RTF·seed
-- **저장**: 카디널 서버 목소리 저장소로. `캐릭터 목소리로` 를 켜 두면 바로 스테이지 캐릭터 목소리가 됨. 저장한 목소리는 같은 창에서 캐릭터로·고치기·지우기, 패널의 `캐릭터 목소리` 에서도 고름 (서버에 저장이라 어느 브라우저에서나 같음)
+- **저장**: 카디널 서버 목소리 저장소로. `지금 캐릭터 목소리로` 를 켜 두면 바로 지금 보는 채널의 캐릭터 목소리가 됨. 저장한 목소리는 같은 창에서 캐릭터로·고치기·지우기, 패널의 `캐릭터 목소리` 에서 채널마다 고름 (서버에 저장이라 어느 브라우저에서나 같음)
 
 저장소 (`CARDINAL_STAGE_TTS_VOICES`, 기본 `~/.cardinal/stage-tts/voices/`):
 
@@ -260,8 +314,10 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 voices/<id>/voice.json     # 레시피: name, source({type: default, label} | {type: blend, a, b, t} | {type: clip}),
                            #   language, speaker_mode, condition_values, controls, params, test_text, embedding(192개 숫자)
 voices/<id>/reference.wav  # 내 음성일 때 참고 음성
-voices/active.json         # 캐릭터 목소리 id
+voices/active.json         # {"id": 기본 목소리, "by_channel": {"agy": …, "codex": …}} (by_channel 은 없어도 됨)
 ```
+
+**채널별 목소리**: claude(아로나)는 기본 목소리를 쓰고, agy(프라나)·codex 는 따로 고를 수 있음. 안 고르면(또는 고른 목소리를 지우면) 기본을 따라감. 대사는 보고 있는 채널이 아니라 **그 답이 온 채널**의 목소리로 읽음 (모든 채널 읽기를 켰을 때도). `PUT /api/stage/voices/active` `{id}` 는 기본만, `PUT /api/stage/voices/active/{agy|codex}` `{id}` 는 그 채널만 바꿈 (`id: null` = 다시 기본). `GET /api/stage/voices` 는 `active` 와 `by_channel` 을 같이 줌.
 
 저장할 때 늘 화자 임베딩을 같이 넣음 (기본 목소리는 `GET /v2/speakers/{id}/embedding`, 섞기는 브라우저에서 slerp, 내 음성은 엔진이 만든 것). 쓸 때 엔진마다:
 
@@ -341,14 +397,15 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 ## 카디널 타일 화면에 끼우기
 
-카디널 페이지의 `⊞ 타일` 화면에서 `🎭 스테이지 칸` (또는 칸 드롭다운의 `🎭 스테이지`)을 고르면 세션 칸들과 나란히 스테이지가 뜸. `/stage?embed=1` 을 `iframe` 으로 끼우는 방식이라 기능은 같고, 카디널로 가는 링크만 숨김. 자세한 건 [웹 UI](web-ui.md#타일-배치-화면-쪼개기).
+콘솔의 `⊞ 타일` 화면에서 `🎭 스테이지 칸` (또는 칸 드롭다운의 `🎭 스테이지`)을 고르면 세션 칸들과 나란히 스테이지가 뜸. `/?embed=1` 을 `iframe` 으로 끼우는 방식이라 기능은 같고, 콘솔로 가는 링크만 숨김. 자세한 건 [웹 UI](web-ui.md#타일-배치-화면-쪼개기).
 
 ## 앱으로 설치 (PWA)
 
-`/stage` 는 PWA 라서 (메인 화면 `/` 도 같은 방식으로 따로 설치됨: `web/public/cardinal.webmanifest`, 같은 서비스 워커) 안드로이드 Chrome 등에서 "앱 설치 / 홈 화면에 추가"로 설치할 수 있다 (설치하면 주소창 없이 `/stage` 가 바로 열림).
+스테이지는 PWA 라서 (콘솔 `/console` 도 같은 방식으로 따로 설치됨: `web/public/cardinal.webmanifest`, 같은 서비스 워커) 안드로이드 Chrome 등에서 "앱 설치 / 홈 화면에 추가"로 설치할 수 있다 (설치하면 주소창 없이 스테이지가 바로 열림).
 
 - **HTTPS 또는 `localhost` 에서만 설치됨** (브라우저 규칙). `http://wgnw.worker.ai:16050` 같은 http 주소는 일반 웹페이지로만 동작. 폰에서 쓰려면 HTTPS 로 내보내야 함 (예: Tailscale serve/funnel, Cloudflare Tunnel)
-- 메타데이터: `web/public/stage.webmanifest` (이름·`start_url=/stage`·`scope=/stage` 로 메인 앱과 안 겹치게·`display=standalone`·테마색·아이콘 192/512/maskable), iOS 용 `apple-touch-icon.png` 와 메타 태그는 `stage.html`
+- 메타데이터: `web/public/stage.webmanifest` (이름·`start_url=/`·`scope=/`·`display=standalone`·테마색·아이콘 192/512/maskable), iOS 용 `apple-touch-icon.png` 와 메타 태그는 `web/index.html`
+- 주소를 옮기기 전에 설치한 앱: `id` 는 그대로 둬서(`/stage`, 콘솔은 `/`) 같은 앱으로 이어짐. 전에 깔아 둔 콘솔 앱(Cardinal)은 여는 주소가 `/` 라 스테이지가 먼저 뜨고, 그 앱에서 콘솔을 한 번 열면 브라우저가 새 여는 주소(`/console`)를 받아 감
 - `web/public/sw.js`: 설치 조건용 서비스 워커. 해시 붙은 `/assets/*` 와 아이콘만 캐시하고 페이지·API·웹소켓·`/stage-assets` 는 항상 네트워크로 (서버 상태·토큰이 낡아 보이면 안 되므로). 앱 코드를 바꿔도 해시가 달라져 새로 받음
 - 오프라인에서는 서버에 붙어야 쓸 수 있어서 동작 안 함 (설치 가능하게만 한 것)
 
@@ -356,7 +413,7 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 [`mobile/`](../mobile/README.md). 이 페이지를 그대로 띄우되, 음성을 쓰는 동안은 화면이 꺼져도 듣고 말한다. 브라우저와 PWA 는 화면이 꺼지면 멈출 수 있다. 페이지는 `stage-page/app.ts` 로 마이크·답 대기·재생 중인지와 보고 있는 채널만 앱에 알린다.
 
-앱을 닫아 두어도 답변과 먼저 보낸 말(`router_send`)이 팝업 알림으로 온다. 앱의 서비스가 이 페이지와 같은 `/ws/stage` 에 직접 붙어 받고, 구글 푸시는 쓰지 않는다. 알림을 누르면 `/stage?channel=<채널>` 처럼 그 채널이 열린다. 언제 안 오는지는 [mobile/README.md](../mobile/README.md) 의 "언제까지 오나".
+앱을 닫아 두어도 답변과 먼저 보낸 말(`router_send`)이 팝업 알림으로 온다. 앱의 서비스가 이 페이지와 같은 `/ws/stage` 에 직접 붙어 받고, 구글 푸시는 쓰지 않는다. 알림을 누르면 `/?channel=<채널>` 처럼 그 채널이 열린다 (앱은 아직 `/stage?channel=…` 로 열고 서버가 넘겨 줌). 언제 안 오는지는 [mobile/README.md](../mobile/README.md) 의 "언제까지 오나".
 
 ## 내가 보낸 말 표시
 
@@ -366,18 +423,18 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 | 파일 | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `console.ts` 콘솔 오버레이 (콘솔 쪽은 `web/src/embed.ts`), `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
+| `web/index.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `attach.ts` 입력창 첨부, `files.ts` 끌어다 놓기·붙여 넣기, `viewer.ts` 미리보기 창, `modal.ts` 겹치는 창, `console.ts` 콘솔 오버레이 (콘솔 쪽은 `web/src/embed.ts`), `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
 | `web/src/stage-page/wake.ts` | 호출어: 이름으로 시작하는지 (자모로 풀어 비슷한 것까지) |
 | `web/src/stage-page/tts/` | 목소리: `backend.ts` 엔진 둘(기기·호스트)·스트리밍 생성·wav/npy/slerp, `player.ts` 빈틈 없는 PCM 재생(입 모양), `manager.ts` 엔진 고르기·대사 생성 큐·끊기, `voices.ts` 목소리 저장소·엔진별 화자 필드, `panel.tsx` 패널 줄, `designer.tsx` 목소리 디자인 창 |
 | `server/cardinal_server/stage_tts.py` | 호스트 TTS 프록시(스트리밍 그대로), zonos3-server 띄우기·끄기, 목소리 저장소 |
 | `web/src/asr/` | `route.ts` 마이크 여닫기와 미디어·통화 출력·확인음 출력, `listen.ts` 수음·재생 중 대기, `endpoint.ts` 말끝 판정, `vad.worker.ts` 음성 감지, `live.worker.ts` 실시간 받아쓰기·Smart Turn, `worker.ts` 최종 전사, `tinyasr.ts`·`tinyasr-packs.ts` TinyASR 연결부와 받을 파일 목록 |
 | `web/src/stage/` | BA-REA 캐릭터 스테이지 모듈 (`src/` 그대로 + `panelToggle.ts`). 고칠 땐 BA-REA 쪽과 맞출 것 |
-| `web/vite.config.ts` | `stage.html` 빌드 입력, 개발 서버 `/stage-assets`·`/stage-tts` 프록시 |
+| `web/vite.config.ts` | `index.html`(스테이지)·`console.html`(콘솔) 빌드 입력, `/stage` → `/` (launch.sh 는 vite 가 페이지를 줌), 개발 서버 `/stage-assets`·`/stage-tts` 프록시 |
 | `server/cardinal_server/channel/stage_adapter.py` | 스테이지 채널 어댑터: 보내기, 첨부, 연결 상태, 화면에 줄 기록 |
 | `server/cardinal_server/stage.py` | 기본 라우트, 예전 기록 옮기기 |
-| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/files/…`, `/api/stage/admin/revive`, `/stage`, `/stage-assets/…`, `/stage-tts/{engine,models}/…`, `/api/stage/tts/…`, `/api/stage/voices…` |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/uploads`, `/api/stage/drive/…`, `/api/stage/files/…`(옛 첨부), `/api/stage/admin/revive`, `/`, `/console`, `/stage`(넘기기), `/stage-assets/…`, `/stage-tts/{engine,models}/…`, `/api/stage/tts/…`, `/api/stage/voices…` |
 | `server/cardinal_server/sdk.py`, `src/session.ts` | 관리자 프롬프트의 스테이지 규칙·표정 목록 |
-| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_TTS_*` |
+| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_UPLOADS`, `CARDINAL_STAGE_MAX_FILE_MB`, `CARDINAL_STAGE_TTS_*` |
 
 ## 확인한 것
 

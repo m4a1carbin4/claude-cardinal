@@ -13,6 +13,8 @@ class InboundAttachment:
     url: str | None = None
     read: Callable[[], Awaitable[bytes]] | None = None  # 내용 가져오기 (어댑터가 채움)
     data: bytes | None = None  # 이미 내용이 있으면 (local)
+    local_path: str | None = None  # 이미 이 컴퓨터에 저장돼 있으면 (stage). 라우터가 다시 저장하지 않음
+    drive_path: str | None = None  # 그 파일의 웹드라이브 경로
     id: str | None = None  # 플랫폼 쪽 파일 ID (이전 대화에서 같은 파일을 다시 받지 않게 캐시 키로)
 
 
@@ -37,6 +39,7 @@ class OutboundFile:
     filename: str
     data: bytes
     content_type: str | None = None
+    drive_path: str | None = None  # 보내면서 웹드라이브에 저장했으면 그 경로 (stage 어댑터가 채움)
 
 
 OnMessage = Callable[[InboundMessage], Awaitable[None]]

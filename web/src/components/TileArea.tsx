@@ -203,7 +203,7 @@ function Pane({
             <button onClick={closeOverlay}>🎭 스테이지로 돌아가기</button>
           </div>
         ) : isStage ? (
-          <iframe className="pane-stage" src="/stage?embed=1" title="스테이지" allow="microphone; autoplay; clipboard-write" />
+          <iframe className="pane-stage" src="/?embed=1" title="스테이지" allow="microphone; autoplay; clipboard-write" />
         ) : session ? (
           <SessionView key={session.id} session={session} version={version} ideHost={ideHost} tile onGone={() => tiles.setSession(id, null)} />
         ) : (

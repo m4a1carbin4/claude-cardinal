@@ -92,7 +92,7 @@ if stale "$ROOT/web/node_modules/.modules.yaml" "$ROOT/web/package.json" "$ROOT/
   (cd "$ROOT/web" && pnpm install --frozen-lockfile)
 fi
 if [[ $MODE == preview ]] && { [[ $REBUILD == 1 ]] || stale "$ROOT/web/dist/index.html" \
-  "$ROOT/web/src" "$ROOT/web/public" "$ROOT/web/index.html" "$ROOT/web/vite.config.ts" "$ROOT/web/tsconfig.json" "$ROOT/web/package.json"; }; then
+  "$ROOT/web/src" "$ROOT/web/public" "$ROOT/web/index.html" "$ROOT/web/console.html" "$ROOT/web/vite.config.ts" "$ROOT/web/tsconfig.json" "$ROOT/web/package.json"; }; then
   build "웹 UI" "$ROOT/web" "$ROOT/web/dist/index.html"
 fi
 

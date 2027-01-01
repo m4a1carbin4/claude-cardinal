@@ -1,4 +1,4 @@
-// 진짜 카디널 서버(임시 홈·임의 포트, 가짜 세션)에 /stage 를 붙여 채널 왕복·드라이브 패널·반응형을 검사한다.
+// 진짜 카디널 서버(임시 홈·임의 포트, 가짜 세션)에 스테이지(/)를 붙여 채널 왕복·드라이브 패널·반응형을 검사한다.
 // PYTHON: cardinal_server 의존성이 있는 파이썬 (기본 ../server/.venv/bin/python). SHOTS: 스크린샷 폴더
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -57,7 +57,7 @@ test('Stage works as a routed channel with a drive panel', { timeout: 120_000 },
   const driveBtn = page.locator('.drive-toggle');
   const log = page.locator('.st-log:not([hidden])');
 
-  await page.goto(url + '/stage');
+  await page.goto(url + '/');
   await page.waitForFunction(() => window.tts?.enabled && window.stage?.agent);
   await page.getByText('연결됨', { exact: true }).waitFor();
   assert.match(await page.locator('#chat-link').textContent(), /e2e-claude/);
@@ -123,9 +123,10 @@ test('Stage works as a routed channel with a drive panel', { timeout: 120_000 },
   assert.deepEqual([both[2].left, both[2].right], [both[1].right, both[0].left]); // 캐릭터 무대는 둘 사이
   await drive.getByText('shared', { exact: true }).click();
   await drive.getByText('메모.md').click();
-  await drive.getByText('스테이지에서 보는 글').waitFor();
+  const viewer = page.locator('#viewer');
+  await viewer.getByText('스테이지에서 보는 글').waitFor();
   await shot('2-drive-text-preview');
-  await drive.getByText('← 목록').click();
+  await viewer.getByRole('button', { name: '미리보기 닫기' }).click();
   // 세션이 파일을 올리면 바로 보임
   await tool('e2e-claude', 'drive_write', { path: '/shared/새파일.txt', content: 'x' });
   await drive.getByText('새파일.txt').waitFor();
@@ -134,7 +135,8 @@ test('Stage works as a routed channel with a drive panel', { timeout: 120_000 },
   for (const name of ['other-session', 'e2e-claude', 'e2e-worker']) await drive.getByText(name, { exact: true }).waitFor();
   await drive.getByText('other-session', { exact: true }).click();
   await drive.getByText('banner.png').click();
-  await page.waitForFunction(() => document.querySelector('.dr-view img')?.naturalWidth > 1);
+  await page.waitForFunction(() => document.querySelector('#viewer img')?.naturalWidth > 1);
+  await page.keyboard.press('Escape');
   await driveBtn.click();
   assert.ok(await drive.isHidden());
   assert.equal((await box('#stage')).left, 0);

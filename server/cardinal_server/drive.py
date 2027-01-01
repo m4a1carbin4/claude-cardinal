@@ -2,6 +2,7 @@
 
 CARDINAL_HOME/drive (CARDINAL_DRIVE 로 바꿈) 아래:
 - /shared            다 같이 쓰는 곳
+- /stage-uploads     스테이지 채널로 주고받은 파일 (channel/stage_adapter.py, CARDINAL_STAGE_UPLOADS 로 바꿈)
 - /sessions/<이름>    세션마다 하나. 세션을 만들면 생김. 사람이 요청에 붙인 첨부는 그 안 attachments/ 에 저장
 드라이브 경로는 항상 / 로 시작하는 드라이브 기준 경로. 세션 도구에서 / 없이 쓰면 그 세션 폴더 기준.
 """
@@ -181,24 +182,30 @@ class Drive:
         name = "".join(c for c in name if c.isprintable())
         if name in ("", ".", ".."):
             return "file"
-        return name[:200]
+        # 파일 시스템 한도는 글자 수가 아니라 바이트 (한글은 한 자에 3). 확장자는 남김
+        stem, ext = os.path.splitext(name)
+        if len(ext.encode()) > 20:
+            stem, ext = name, ""
+        return stem.encode()[:200 - len(ext.encode())].decode(errors="ignore") + ext
 
-    async def save_upload(self, dir_path: str, filename: str, read, overwrite: bool = False) -> dict[str, Any]:
-        """업로드 스트림(read(n) 코루틴)을 dir_path 안에 저장. 한도를 넘으면 지우고 에러"""
+    async def save_upload(self, dir_path: str, filename: str, read, overwrite: bool = False,
+                          max_bytes: int | None = None) -> dict[str, Any]:
+        """업로드 스트림(read(n) 코루틴)을 dir_path 안에 저장. 한도(기본 드라이브 한도)를 넘으면 지우고 에러"""
+        limit = self.max_upload_bytes if max_bytes is None else max_bytes
         d = self.local(dir_path)
         d.mkdir(parents=True, exist_ok=True)
         dest = d / self.safe_name(filename)
-        if not overwrite:
-            dest = self.unique(dest)
         tmp = d / f".cardinal-up-{os.getpid()}-{time.monotonic_ns()}"
         size = 0
         try:
             with open(tmp, "wb") as f:
                 while chunk := await read(CHUNK):
                     size += len(chunk)
-                    if size > self.max_upload_bytes:
-                        raise DriveError(f"파일이 너무 큼 (> {self.max_upload_bytes // (1024 * 1024)}MB): {filename}")
+                    if size > limit:
+                        raise DriveError(f"파일이 너무 큼 (> {limit // (1024 * 1024)}MB): {filename}")
                     f.write(chunk)
+            if not overwrite:
+                dest = self.unique(dest)  # 다 받은 뒤에 정함. 먼저 정하면 동시에 올린 같은 이름끼리 덮어씀
             os.replace(tmp, dest)
         finally:
             tmp.unlink(missing_ok=True)

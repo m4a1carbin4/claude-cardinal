@@ -12,6 +12,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -121,6 +122,70 @@ class UnitTest(Base):
         with mock.patch("cardinal_server.stage.backup_db", side_effect=OSError("disk full")), self.assertRaises(OSError):
             import_legacy(db, self.settings.db_path, f)
         self.assertEqual(db.q("SELECT id FROM channel_events"), [])
+
+    def test_upload_folder_and_limit_are_configurable(self):
+        with mock.patch.dict(os.environ, CARDINAL_HOME=str(self.home), CARDINAL_STAGE_UPLOADS="shared/chat", CARDINAL_STAGE_MAX_FILE_MB="1"):
+            s = load()
+        with TestClient(create_app(dataclasses.replace(s, port=1))) as c:
+            up = c.post("/api/stage/uploads", data={"channel": "codex"}, files={"files": ("a.txt", b"a")}).json()
+            self.assertTrue(up[0]["path"].startswith("/shared/chat/in/codex/"))
+            self.assertEqual(c.post("/api/stage/uploads", data={"channel": "codex"}, files={"files": ("b", b"0" * 1048577)}).status_code, 413)
+
+
+class VoiceTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.client = TestClient(create_app(self.settings))
+        self.file = self.settings.stage_tts_voices / "active.json"
+        self.a, self.b = self.save("arona"), self.save("prana")
+
+    def save(self, name: str) -> str:
+        r = self.client.post("/api/stage/voices", json={"recipe": {
+            "name": name, "source": {"type": "blend", "a": "x", "b": "y", "t": 0.5}, "embedding": [0.1] * 192}})
+        self.assertEqual(r.status_code, 201)
+        return r.json()["id"]
+
+    def put(self, vid, channel: str = ""):
+        return self.client.put("/api/stage/voices/active" + (f"/{channel}" if channel else ""), json={"id": vid})
+
+    def picked(self):
+        d = self.client.get("/api/stage/voices").json()
+        return d["active"], d["by_channel"]
+
+    def test_old_file_and_old_client(self):
+        # 예전 파일 {"id"} 그대로 읽고, 채널을 안 정했으면 예전 모양 그대로 씀
+        self.file.write_text(json.dumps({"id": self.a}))
+        self.assertEqual(self.picked(), (self.a, {}))
+        self.assertEqual(self.put(self.b).json()["active"], self.b)
+        self.assertEqual(json.loads(self.file.read_text()), {"id": self.b})
+        # 기본만 바꾸는 옛 클라이언트가 채널별 목소리를 지우지 않음
+        self.put(self.b, "agy")
+        self.put(self.a)
+        self.assertEqual(json.loads(self.file.read_text()), {"id": self.a, "by_channel": {"agy": self.b}})
+
+    def test_channel_voice(self):
+        self.put(self.a)
+        self.assertEqual(self.put(self.b, "agy").json(), {"active": self.a, "by_channel": {"agy": self.b}})
+        self.assertEqual(self.picked(), (self.a, {"agy": self.b}))
+        for vid, channel in ((self.b, "claude"), (self.b, "nope"), ("v-none", "agy"), ("../x", "agy")):
+            self.assertEqual(self.put(vid, channel).status_code, 404)
+        self.assertEqual(self.picked(), (self.a, {"agy": self.b}))
+        self.put(None, "agy")
+        self.assertEqual(self.picked(), (self.a, {}))
+
+    def test_delete_voice_keeps_other_choice(self):
+        self.put(self.a)
+        self.put(self.b, "agy")
+        self.client.delete(f"/api/stage/voices/{self.a}")
+        self.assertEqual(self.picked(), (None, {"agy": self.b}))
+        self.client.delete(f"/api/stage/voices/{self.b}")
+        self.assertEqual(self.picked(), (None, {}))
+        self.assertFalse(self.file.exists())
+
+    def test_broken_file(self):
+        for text in ("", "[]", '{"id": 3, "by_channel": [1]}', '{"id": "../x", "by_channel": {"agy": {}, "zzz": "' + self.a + '"}}'):
+            self.file.write_text(text)
+            self.assertEqual(self.picked(), (None, {}))
 
 
 class AppTest(Base):
@@ -239,6 +304,123 @@ class AppTest(Base):
         self.assertEqual([e["text"] for e in json.loads(h)["events"]], ["claude 말"])
         _, h = self.mcp("event_history", event_id=ids["agy"])
         self.assertEqual(json.loads(h)["events"], [])
+
+    def upload(self, *files, channel="claude"):
+        return self.client.post("/api/stage/uploads", data={"channel": channel}, files=[("files", f) for f in files])
+
+    def test_person_to_session_files(self):
+        self.route()
+        day = f"{datetime.now():%Y-%m-%d}"
+        box = f"/stage-uploads/in/claude/{day}"
+        r = self.upload(("../../사진 #1?.png", b"png", "image/png"), ("사진 #1?.png", b"png2", "image/png"), ("쪽.html", b"<script>", "text/html"))
+        self.assertEqual(r.status_code, 201, r.text)
+        up = r.json()
+        # 경로는 떼고 이름만, 같은 이름은 번호
+        self.assertEqual([u["path"] for u in up], [f"{box}/사진 #1?.png", f"{box}/사진 #1? (1).png", f"{box}/쪽.html"])
+        with self.client.websocket_connect("/ws/stage") as ws:
+            self.assertEqual(ws.receive_json()["upload"], {"max_files": 10, "max_bytes": 10 * 1024 * 1024})
+            ws.send_json({"type": "send", "channel": "claude", "text": "이거 봐요", "attachments": [u["path"] for u in up[1:]], "client_id": "c1"})
+            m = self.until(ws, "message")["message"]
+            self.assertEqual([f["filename"] for f in m["files"]], ["사진 #1? (1).png", "쪽.html"])
+            self.until(ws, "delivery", event_id=m["id"], status="sent")
+            # 글 없이 파일만
+            ws.send_json({"type": "send", "channel": "claude", "text": "", "attachments": [up[0]["path"]]})
+            m2 = self.until(ws, "message")["message"]
+            self.until(ws, "delivery", event_id=m2["id"], status="sent")
+            # 이 채널에 올린 파일이 아니면 거절
+            (self.home / "drive/shared/a.txt").write_text("x")
+            for bad in ("/shared/a.txt", f"{box}/../../agy/x", "/stage-uploads/in/claude/../../../shared/a.txt", f"{box}/없음.png", "/stage-uploads/in/claude"):
+                ws.send_json({"type": "send", "channel": "claude", "text": "x", "attachments": [bad], "id": bad})
+                self.assertFalse(self.until(ws, "result", id=bad)["ok"], bad)
+        self.assertEqual(len(self.sent), 2)
+
+        # 세션이 받은 글: 슬랙 첨부와 같은 줄에 드라이브 경로를 더함
+        text = self.sent[0][1]
+        local = self.home.resolve() / "drive" / f"{box}/사진 #1? (1).png".lstrip("/")
+        self.assertEqual(local.read_bytes(), b"png2")
+        self.assertIn(f"첨부 2개:\n- {local} (image/png, 0KB) · 드라이브 {box}/사진 #1? (1).png\n", text)
+        self.assertIn("(본문 없음)", self.sent[1][1])
+
+        # 링크: 그림은 바로 보기, html 은 받기만
+        r = self.client.get(m["files"][0]["url"])
+        self.assertEqual((r.content, r.headers["content-disposition"][:6]), (b"png2", "inline"))
+        self.assertTrue(self.client.get(m["files"][1]["url"]).headers["content-disposition"].startswith("attachment"))
+        # 기록: 다시 붙은 화면과 세션의 event_history
+        hist = self.client.get("/api/stage").json()["history"]["claude"]
+        self.assertEqual(hist[0]["files"], m["files"])
+        h = json.loads(self.mcp("event_history", event_id=m2["id"])[1])["events"][0]["attachments"][0]
+        self.assertEqual((h["drive_path"], h["local_path"]), (f"{box}/사진 #1? (1).png", str(local)))
+
+    def test_files_are_kept_without_a_route(self):
+        up = self.upload(("a.txt", b"a", "text/plain"), channel="agy").json()
+        with self.client.websocket_connect("/ws/stage") as ws:
+            ws.send_json({"type": "send", "channel": "agy", "text": "", "attachments": [up[0]["path"]]})
+            self.assertEqual(len(self.until(ws, "message")["message"]["files"]), 1)
+        self.assertEqual(len(self.client.get("/api/stage").json()["history"]["agy"][0]["files"]), 1)
+
+    def test_upload_limits(self):
+        big = b"0" * (10 * 1024 * 1024 + 1)
+        self.assertEqual(self.upload(("ok.txt", b"1", "text/plain"), ("big.bin", big, "application/octet-stream")).status_code, 413)
+        self.assertEqual([p for p in (self.home / "drive/stage-uploads/in/claude").rglob("*") if p.is_file()], [])  # 반만 남지 않음
+        self.assertEqual(self.upload(*[(f"{i}.txt", b"1", "text/plain") for i in range(11)]).status_code, 400)
+        self.assertEqual(self.upload(("a.txt", b"1", "text/plain"), channel="../x").status_code, 400)
+        name = self.upload(("가" * 300 + ".png", b"1", "image/png")).json()[0]["filename"]
+        self.assertTrue(name.endswith("가.png") and len(name.encode()) <= 200)
+
+    def test_session_to_person_files(self):
+        self.route()
+        ev = self.client.portal.call(self.router.handle, InboundMessage("stage", "그림 줘", "claude", "claude"))
+        day = f"{datetime.now():%Y-%m-%d}"
+        f = self.home / "결과 1.png"
+        f.write_bytes(b"png")
+        with self.client.websocket_connect("/ws/stage") as ws:
+            self.assertFalse(self.mcp("reply", event_id=ev["id"], text="여기요", files=[str(f)])[0])
+            one = self.until(ws, "message")["message"]
+            f.write_bytes(b"png2")
+            self.assertFalse(self.mcp("router_send", channel="claude", text="", files=[str(f)])[0])
+            two = self.until(ws, "message")["message"]
+        out = self.home / f"drive/stage-uploads/out/claude/{day}"
+        self.assertEqual(sorted((p.name, p.read_bytes()) for p in out.iterdir()), [("결과 1 (1).png", b"png2"), ("결과 1.png", b"png")])
+        self.assertFalse((self.home / "outbox").exists())
+        self.assertEqual([self.client.get(m["files"][0]["url"]).content for m in (one, two)], [b"png", b"png2"])
+        # 다시 열어도 같은 링크, 세션의 이전 대화에도 드라이브 경로
+        hist = self.client.get("/api/stage").json()["history"]["claude"]
+        self.assertEqual([m["files"] for m in hist], [[], one["files"], two["files"]])
+        last = self.client.portal.call(self.router.handle, InboundMessage("stage", "끝", "claude", "claude"))
+        h = json.loads(self.mcp("event_history", event_id=last["id"])[1])["events"]
+        self.assertEqual(h[0]["replies"][0]["files"], [{"filename": "결과 1.png", "size": 3, "drive_path": f"/stage-uploads/out/claude/{day}/결과 1.png"}])
+        self.assertEqual(h[1]["files"][0]["drive_path"], f"/stage-uploads/out/claude/{day}/결과 1 (1).png")
+
+    def test_old_reply_files_still_open(self):
+        mid = "stg_00000000000a"
+        (self.home / "outbox/stage" / mid).mkdir(parents=True)
+        (self.home / "outbox/stage" / mid / "0_old.png").write_bytes(b"old")
+        ev = self.client.portal.call(self.router.handle, InboundMessage("stage", "예전 말", "claude", "claude"))
+        self.db.add_reply({"event_id": ev["id"], "session_id": None, "source": "tool", "text": "예전 답", "status": "sent", "error": None,
+                           "files": [{"filename": "old.png", "size": 3, "content_type": None}], "external_ids": [mid]})
+        f = self.client.get("/api/stage").json()["history"]["claude"][1]["files"][0]
+        self.assertEqual((f["url"], self.client.get(f["url"]).content), (f"/api/stage/files/{mid}/0", b"old"))
+
+    def test_same_name_uploads_at_once_keep_both(self):
+        drive = self.router.adapters["stage"].drive
+
+        async def one(data):
+            chunks = [data, b""]
+
+            async def read(_n):
+                await asyncio.sleep(0.01)
+                return chunks.pop(0)
+            return await drive.save_upload("/shared", "image.png", read)
+
+        async def both():
+            return await asyncio.gather(one(b"1"), one(b"2"))
+        out = self.client.portal.call(both)
+        self.assertEqual(sorted(Path(e["local_path"]).read_bytes() for e in out), [b"1", b"2"])
+
+    def test_old_stage_address_redirects_home(self):
+        for query in ("", "?token=a%26b&channel=agy"):
+            r = self.client.get("/stage" + query, follow_redirects=False)
+            self.assertEqual((r.status_code, r.headers["location"]), (307, "/" + query))
 
     def wait_sent(self, n):
         for _ in range(100):
