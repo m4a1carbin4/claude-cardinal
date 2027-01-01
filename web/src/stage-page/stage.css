@@ -657,6 +657,7 @@ body.chat-open .st-echo { display: none; }
 
 /* 드라이브 패널 안 (drive.tsx) */
 .dr,
+.dr-browse,
 .dr-preview {
   flex: 1;
   min-height: 0;
@@ -697,6 +698,33 @@ body.chat-open .st-echo { display: none; }
 }
 .dr-bar a {
   text-decoration: none;
+}
+/* 파일을 끌고 들어옴: 놓으면 지금 폴더에 올라감 */
+.dr-browse.drag {
+  outline: 2px dashed #2f5fd0;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.dr-uploads {
+  flex: none;
+  max-height: 30%;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 12px;
+}
+.dr-uploads li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px;
+}
+.dr-uploads .err {
+  color: #b3261e;
+}
+.dr-uploads progress {
+  width: 40%;
 }
 .dr-list {
   flex: 1;

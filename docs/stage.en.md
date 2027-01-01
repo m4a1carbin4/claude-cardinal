@@ -84,7 +84,10 @@ The old stage worked by watching the admin sessions' transcripts and screens. As
 - Narrow screens (700 px or less: phones, narrow windows, Cardinal tile panes): **collapsed at first**, so you see just the character and the input box. Opened, the panel covers the screen but leaves the input box visible at the bottom, so you can keep typing while reading.
 - Resizing the window or rotating the phone across 700 px switches to that side's default (open when wide, collapsed when narrow).
 
-**Left-hand drive panel**: browse and preview every session folder (`/sessions/*`) and the shared one (`/shared`). Images, video, audio, PDF and text (up to 2 MB) open inside the panel; `↗` opens a new tab, `⬇` downloads. When a session adds a file, the folder you are viewing updates. Edit and delete in Cardinal's drive tab.
+**Left-hand drive panel**: browse every session folder (`/sessions/*`) and the shared one (`/shared`), upload files and create folders. Images, video, audio, PDF and text (up to 2 MB) open inside the panel; `↗` opens a new tab, `⬇` downloads. When a session adds a file, the folder you are viewing updates. Edit and delete in the console's drive tab.
+
+- **Upload**: pick files with `⬆ 올리기` (several at once) or drop them on the panel; they go to the folder you are viewing. Each file has its own progress bar, and only failed ones stay listed, with the reason. A name clash becomes `a (1).txt`. Whole folders can't be uploaded. The per-file limit is the web drive's (`CARDINAL_DRIVE_MAX_MB`, default 1024)
+- **New folder**: press `+ 폴더` and type a name to create it inside the current folder
 
 - Same width and collapsing behaviour as the chat panel. The top-left `📁 드라이브` / `✕ 드라이브 닫기` button (or `D`) toggles it
 - 1100 px and up: both panels start open with the character between them. 700–1100 px: only the chat starts open, and opening one collapses the other (there is no room for the character otherwise). 700 px or less: both start collapsed; opened, a panel covers the screen but leaves the input box
