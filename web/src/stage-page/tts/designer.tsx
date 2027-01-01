@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { closeMic, openMic } from '../../asr/route';
 import { decodeToMono, getJson, slerp, wavBytes, SR, type Backend } from './backend';
-import type { TtsManager } from './manager';
+import { FALLBACK_VOICE, type TtsManager } from './manager';
 import { useTts } from './panel';
 import type { PcmInput } from './player';
 import {
@@ -85,8 +85,8 @@ export function Designer({ tts, onClose, onTest }: { tts: TtsManager; onClose: (
   // 처음 열면 지금 캐릭터 목소리를 불러옴
   useEffect(() => {
     if (speakers.length && !pick && !editId) {
-      const v = st.voice;
-      if (v) void load(v);
+      const v = tts.voiceFor();
+      if (v !== FALLBACK_VOICE) void load(v);
       else {
         const s = defaults.find((x) => x.label === 'Seoyeon ko F 1') ?? defaults[0];
         if (s) setPick(s.id);
@@ -335,12 +335,12 @@ export function Designer({ tts, onClose, onTest }: { tts: TtsManager; onClose: (
             {st.voices.map((v) => (
               <div key={v.id} className={`tts-saved-row ${editId === v.id ? 'sel' : ''}`}>
                 <span className="tts-saved-name">
-                  {st.voice?.id === v.id && '★ '}
+                  {tts.voiceFor().id === v.id && '★ '}
                   {v.name}
                 </span>
                 <span className="small muted">{v.source.type === 'default' ? voiceInfo(v.source.label).name : v.source.type === 'blend' ? '섞기' : '참고 음성'}</span>
                 <span className="st-spacer" />
-                <button type="button" className="ghost small" onClick={() => void tts.setVoice(v.id)} disabled={st.voice?.id === v.id}>
+                <button type="button" className="ghost small" onClick={() => void tts.setVoice(v.id)} disabled={tts.voiceFor().id === v.id} title="지금 보는 채널의 캐릭터 목소리로">
                   캐릭터로
                 </button>
                 <button type="button" className="ghost small" onClick={() => void load(v)}>
@@ -575,7 +575,7 @@ export function Designer({ tts, onClose, onTest }: { tts: TtsManager; onClose: (
         <section className="tts-save">
           <input value={name} placeholder="목소리 이름" maxLength={60} onChange={(e) => setName(e.target.value)} />
           <label className="check">
-            <input type="checkbox" checked={makeActive} onChange={(e) => setMakeActive(e.target.checked)} /> 캐릭터 목소리로
+            <input type="checkbox" checked={makeActive} onChange={(e) => setMakeActive(e.target.checked)} /> 지금 캐릭터 목소리로
           </label>
           <button type="button" onClick={() => void save()} disabled={busy || !b}>
             {editId ? '고친 것 저장' : '저장'}

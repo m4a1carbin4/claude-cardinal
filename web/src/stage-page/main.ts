@@ -284,9 +284,9 @@ function switchCharacter(agent: AdminAgent) {
 }
 
 /** 대사 한 줄: 캐릭터 전환 중이면 준비된 뒤 재생, 말할 수 있으면 음성도 같이 */
-async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[] }) {
+async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[]; channel?: AdminAgent }) {
   const { text, emotion } = line;
-  const { preview, reply } = options ?? {};
+  const { preview, reply, channel = activeAgent } = options ?? {};
   const gen = speechGen;
   waiting++;
   updatePlaybackButtons();
@@ -296,13 +296,14 @@ async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[] })
     return;
   }
   waiting--;
-  const audio = preview ?? tts.line(text, reply && { reply, line });
+  const audio = preview ?? tts.line(text, channel, reply && { reply, line });
   const result = await stage.agent.play({ text, emotion, audio, holdMs: audio ? TTS_HOLD_MS : undefined });
   if (result.interrupted && preview && !preview.stream.locked) await preview.stream.cancel().catch(() => {});
 }
 
 unlockMedia();
-mountTts($('tts'), tts, (text, audio) => void say({ text, emotion: null }, { preview: audio }));
+const voiceChannels = ADMIN_AGENTS.map((id) => ({ id, label: PROFILES[id].shortLabel }));
+mountTts($('tts'), tts, voiceChannels, (text, audio) => void say({ text, emotion: null }, { preview: audio }));
 
 stopPlayback.addEventListener('click', () => {
   hush();
@@ -365,6 +366,7 @@ function selectChannel(a: AdminAgent) {
   activeAgent = a;
   unread.delete(a);
   appChannel(a);
+  tts.setChannel(a);
   switchCharacter(a);
   renderChannels();
   updatePlaybackButtons();
@@ -426,7 +428,7 @@ function onStageMessage(a: AdminAgent, m: StageMessage, clientId?: string) {
     unread.add(a);
     renderChannels();
   }
-  if (a === activeAgent || readAll.checked) for (const line of lines) void say(line, { reply: lines });
+  if (a === activeAgent || readAll.checked) for (const line of lines) void say(line, { reply: lines, channel: a });
   updatePlaybackButtons();
 }
 

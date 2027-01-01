@@ -132,6 +132,62 @@ class UnitTest(Base):
             self.assertEqual(c.post("/api/stage/uploads", data={"channel": "codex"}, files={"files": ("b", b"0" * 1048577)}).status_code, 413)
 
 
+class VoiceTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.client = TestClient(create_app(self.settings))
+        self.file = self.settings.stage_tts_voices / "active.json"
+        self.a, self.b = self.save("arona"), self.save("prana")
+
+    def save(self, name: str) -> str:
+        r = self.client.post("/api/stage/voices", json={"recipe": {
+            "name": name, "source": {"type": "blend", "a": "x", "b": "y", "t": 0.5}, "embedding": [0.1] * 192}})
+        self.assertEqual(r.status_code, 201)
+        return r.json()["id"]
+
+    def put(self, vid, channel: str = ""):
+        return self.client.put("/api/stage/voices/active" + (f"/{channel}" if channel else ""), json={"id": vid})
+
+    def picked(self):
+        d = self.client.get("/api/stage/voices").json()
+        return d["active"], d["by_channel"]
+
+    def test_old_file_and_old_client(self):
+        # 예전 파일 {"id"} 그대로 읽고, 채널을 안 정했으면 예전 모양 그대로 씀
+        self.file.write_text(json.dumps({"id": self.a}))
+        self.assertEqual(self.picked(), (self.a, {}))
+        self.assertEqual(self.put(self.b).json()["active"], self.b)
+        self.assertEqual(json.loads(self.file.read_text()), {"id": self.b})
+        # 기본만 바꾸는 옛 클라이언트가 채널별 목소리를 지우지 않음
+        self.put(self.b, "agy")
+        self.put(self.a)
+        self.assertEqual(json.loads(self.file.read_text()), {"id": self.a, "by_channel": {"agy": self.b}})
+
+    def test_channel_voice(self):
+        self.put(self.a)
+        self.assertEqual(self.put(self.b, "agy").json(), {"active": self.a, "by_channel": {"agy": self.b}})
+        self.assertEqual(self.picked(), (self.a, {"agy": self.b}))
+        for vid, channel in ((self.b, "claude"), (self.b, "nope"), ("v-none", "agy"), ("../x", "agy")):
+            self.assertEqual(self.put(vid, channel).status_code, 404)
+        self.assertEqual(self.picked(), (self.a, {"agy": self.b}))
+        self.put(None, "agy")
+        self.assertEqual(self.picked(), (self.a, {}))
+
+    def test_delete_voice_keeps_other_choice(self):
+        self.put(self.a)
+        self.put(self.b, "agy")
+        self.client.delete(f"/api/stage/voices/{self.a}")
+        self.assertEqual(self.picked(), (None, {"agy": self.b}))
+        self.client.delete(f"/api/stage/voices/{self.b}")
+        self.assertEqual(self.picked(), (None, {}))
+        self.assertFalse(self.file.exists())
+
+    def test_broken_file(self):
+        for text in ("", "[]", '{"id": 3, "by_channel": [1]}', '{"id": "../x", "by_channel": {"agy": {}, "zzz": "' + self.a + '"}}'):
+            self.file.write_text(text)
+            self.assertEqual(self.picked(), (None, {}))
+
+
 class AppTest(Base):
     def setUp(self):
         super().setUp()

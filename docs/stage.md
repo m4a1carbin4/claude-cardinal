@@ -293,7 +293,7 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 - **내 음성**: 파일 올리기나 녹음(30초까지). 브라우저에서 모노 44.1kHz wav 로 바꾸고 작으면 키움. 엔진에 올려(`POST /v2/speakers`) 화자로 바꿈
 - **조절**: 언어, 화자 방식(reference: 참고 음성을 이어 말하듯 / embedding: 임베딩만), 말 빠르기·크기(`condition_values`, 체크포인트의 condition rows: `speaking_rate` UTF-8 바이트/초, `loudness` LUFS), temperature, speaker CFG, seed. 스티어링 번들(`steer.gguf`)이 있는 엔진이면 `controls` 슬라이더도 나옴 (지금 받은 모델엔 둘 다 없음)
 - **캐릭터가 말하기**: 시험 대사를 캐릭터가 입 모양까지 그대로 말함 + TTFA·RTF·seed
-- **저장**: 카디널 서버 목소리 저장소로. `캐릭터 목소리로` 를 켜 두면 바로 스테이지 캐릭터 목소리가 됨. 저장한 목소리는 같은 창에서 캐릭터로·고치기·지우기, 패널의 `캐릭터 목소리` 에서도 고름 (서버에 저장이라 어느 브라우저에서나 같음)
+- **저장**: 카디널 서버 목소리 저장소로. `지금 캐릭터 목소리로` 를 켜 두면 바로 지금 보는 채널의 캐릭터 목소리가 됨. 저장한 목소리는 같은 창에서 캐릭터로·고치기·지우기, 패널의 `캐릭터 목소리` 에서 채널마다 고름 (서버에 저장이라 어느 브라우저에서나 같음)
 
 저장소 (`CARDINAL_STAGE_TTS_VOICES`, 기본 `~/.cardinal/stage-tts/voices/`):
 
@@ -301,8 +301,10 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 voices/<id>/voice.json     # 레시피: name, source({type: default, label} | {type: blend, a, b, t} | {type: clip}),
                            #   language, speaker_mode, condition_values, controls, params, test_text, embedding(192개 숫자)
 voices/<id>/reference.wav  # 내 음성일 때 참고 음성
-voices/active.json         # 캐릭터 목소리 id
+voices/active.json         # {"id": 기본 목소리, "by_channel": {"agy": …, "codex": …}} (by_channel 은 없어도 됨)
 ```
+
+**채널별 목소리**: claude(아로나)는 기본 목소리를 쓰고, agy(프라나)·codex 는 따로 고를 수 있음. 안 고르면(또는 고른 목소리를 지우면) 기본을 따라감. 대사는 보고 있는 채널이 아니라 **그 답이 온 채널**의 목소리로 읽음 (모든 채널 읽기를 켰을 때도). `PUT /api/stage/voices/active` `{id}` 는 기본만, `PUT /api/stage/voices/active/{agy|codex}` `{id}` 는 그 채널만 바꿈 (`id: null` = 다시 기본). `GET /api/stage/voices` 는 `active` 와 `by_channel` 을 같이 줌.
 
 저장할 때 늘 화자 임베딩을 같이 넣음 (기본 목소리는 `GET /v2/speakers/{id}/embedding`, 섞기는 브라우저에서 slerp, 내 음성은 엔진이 만든 것). 쓸 때 엔진마다:
 
