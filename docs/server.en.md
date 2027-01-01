@@ -406,7 +406,7 @@ Real record (`auto` session, `contains "auto"`):
 
 ## 9. Flow F: web terminal / status push
 
-### Web terminal `/ws/term/<name>` (`app.py:596` → `terminal.py:17`)
+### Web terminal `/ws/term/<name>` (`app.py:596` → `terminal.py` `bridge`)
 
 1. Check the token → find the session by name in the DB. Missing or `alive=0` → close with `4404`.
 2. Create a pty with `ptyprocess` and run `tmux attach-session -t =<tmux name>` in it (spectator mode adds `-r -f ignore-size`).

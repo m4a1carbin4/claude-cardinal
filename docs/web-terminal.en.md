@@ -104,7 +104,7 @@ ws.binaryType = 'arraybuffer';
 
 cols/rows go in the query string so the pty is created at the right size and tmux draws the first screen at that size.
 
-Server (`server/cardinal_server/terminal.py:18-42`, WebSocket route is `ws_term` in `app.py`):
+Server (`server/cardinal_server/terminal.py:51-81`, WebSocket route is `ws_term` in `app.py`):
 
 ```python
 args = ["tmux", "attach-session", "-t", f"={tmux_name}"]
@@ -137,7 +137,7 @@ The tmux client redraws only changed cells, not the whole screen, so a spinner i
 key pressed in the browser
  → xterm.js onData(d)  (d = terminal-style bytes, e.g. "\x1b[A")
  → ws.send(JSON {t:'i', d})
- → server os.write(pty fd, d)  (into the attach pty master)
+ → server _write_all(pty fd, d)  (into the attach pty master)
  → tmux client stdin
  → tmux server routes it to the pane
  → claude stdin
@@ -159,8 +159,56 @@ browser window resized
 
 ### 6. Disconnecting
 
-- Closing the tab / clicking another session → WebSocket closes → server `proc.terminate()` (`terminal.py:69`) → tmux client exits = **detach**. The tmux server and claude keep running.
-- If tmux goes away first (session killed, etc.) → pty read hits EOF → WebSocket closes (`terminal.py:42`) → the browser shows "disconnected".
+- Closing the tab / clicking another session → WebSocket closes → server `proc.terminate()` (`terminal.py:108`) → tmux client exits = **detach**. The tmux server and claude keep running.
+- If tmux goes away first (session killed, etc.) → pty read hits EOF → WebSocket closes (`terminal.py:81`) → the browser shows "disconnected".
+
+## Clipboard
+
+tmux runs on the server machine while the browser may be on another device (a phone, say), so their clipboards are separate. OSC 52, the terminal standard, plus the browser clipboard API connect them (`web/src/clipboard.ts`).
+
+### Copy: tmux → this device
+
+```
+tmux copy-mode copy / tmux load-buffer -w / OSC 52 from an app
+ → tmux client emits ESC ] 52 ; c ; <base64> → WebSocket → xterm.js OSC handler
+ → navigator.clipboard.writeText → otherwise textarea + execCommand('copy')
+ → still blocked: a "눌러서 복사" (tap to copy) button in the status row
+```
+
+- On success the status row shows `복사됨 (N자)` (copied, N characters).
+- **Tap to copy** appears when the window isn't focused or the browser demands a user gesture (plain http, iOS Safari, etc.). Tapping it copies that text.
+- OSC 52 **read requests (`?`) are never answered**, so programs in the terminal can't peek at the device clipboard. Copies over 1MB are dropped with a notice.
+- tmux sends OSC 52 to every client viewing the pane. Spectator mode ignores it.
+- Conversely, in a non-spectator tab **programs in the terminal can overwrite the device clipboard** (as in any terminal app with OSC 52 enabled).
+- tmux option `set-clipboard`: the default `external` only emits tmux's own copies and drops OSC 52 from apps. So when a web terminal attaches (except spectators), `external` is raised to `on` (`_enable_clipboard` in `terminal.py`). There is no per-session option, so it **applies to other sessions on the same tmux server** and lasts until that server exits. An explicit `off` is left alone, and `~/.tmux.conf` is never touched.
+- Selecting with the mouse and pressing `Cmd+C` on desktop is built into xterm.js.
+
+### Copy: mobile
+
+Touch can't select text in xterm, so use `⋯` → `복사` (copy) on the key bar. It copies the selection if there is one; otherwise it opens the current screen as text. Long-press to pick a part and press `복사`, or copy everything by selecting nothing.
+
+Limits: only the visible screen (scroll older output into view first, or use the Screen tab). Long lines may come out broken where tmux drew them as separate rows, and with split panes the neighbouring pane and the status line are mixed in.
+
+### Paste: this device → tmux
+
+- Desktop `Cmd/Ctrl+V` is handled by xterm.js and works over http too.
+- The key bar's `붙여넣기` (paste) uses `navigator.clipboard.readText`. If that isn't possible (plain http, permission denied), a text box opens: paste there and press `터미널로 보내기` (send to terminal).
+- Text is wrapped when the app enabled bracketed paste. ESC is stripped from the body so pasted text can't fake the end marker (`ESC[201~`) and run commands.
+- Large input is sent in 16,000-byte parts split on character boundaries. The server waits for the pty and writes everything (`_write_all`; the pty buffer is about 1KB on macOS, and the tail of long pastes used to be lost).
+- Text only. For images use the Send tab or the drive.
+
+### What needs HTTPS
+
+The clipboard API only exists on HTTPS or localhost.
+
+| | HTTPS / localhost | plain http (LAN IP etc.) |
+| --- | --- | --- |
+| tmux → device copy | automatic (button if blocked) | automatic right after a key press, otherwise "tap to copy" |
+| key bar copy | works | works (execCommand) |
+| key bar paste | direct (asks permission first) | paste into the text box, then send |
+| desktop `Cmd/Ctrl+V` | works | works |
+
+To open it over HTTPS on a phone, put something like `tailscale serve` in front. Cardinal does not set that up.
 
 ## Common questions
 

@@ -52,6 +52,7 @@ export interface MobileKeyBarProps {
   alt: boolean;
   onToggleCtrl: () => void;
   onToggleAlt: () => void;
+  onCopy: () => void;
   onPaste: () => void;
   onToggleKeyboard: () => void;
   keyboardFocused: boolean;
@@ -149,6 +150,7 @@ export function MobileKeyBar({
   alt,
   onToggleCtrl,
   onToggleAlt,
+  onCopy,
   onPaste,
   onToggleKeyboard,
   keyboardFocused,
@@ -236,6 +238,17 @@ export function MobileKeyBar({
               </button>
             ))}
             <span className="kb-sep" aria-hidden="true" />
+            <button
+              type="button"
+              tabIndex={-1}
+              className="kb-btn"
+              title="복사 (선택 영역, 없으면 화면 텍스트에서 고르기)"
+              disabled={disabled}
+              onMouseDown={keepFocus}
+              onClick={onCopy}
+            >
+              복사
+            </button>
             <button
               type="button"
               tabIndex={-1}

@@ -406,7 +406,7 @@ _deliver (세션 락 잡은 채로)
 
 ## 9. 흐름 F: 웹 터미널 / 상태 푸시
 
-### 웹 터미널 `/ws/term/<이름>` (`app.py:596` → `terminal.py:17`)
+### 웹 터미널 `/ws/term/<이름>` (`app.py:596` → `terminal.py` `bridge`)
 
 1. 토큰 검사 → DB에서 이름으로 세션 찾기. 없거나 `alive=0`이면 `4404`로 닫음.
 2. `ptyprocess`로 pty를 만들고 그 안에서 `tmux attach-session -t =<tmux이름>` (관전 모드면 `-r -f ignore-size`).

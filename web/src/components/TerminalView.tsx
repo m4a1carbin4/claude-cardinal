@@ -6,7 +6,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { wsUrl } from '../api';
+import { PASTE_MAX_BYTES, wsUrl } from '../api';
+import { copyText, encodePaste, parseOsc52, readClipboard, screenText, splitByBytes } from '../clipboard';
 import { usePersistedBool } from '../hooks';
 import {
   type ArrowDir,
@@ -17,6 +18,7 @@ import {
   useMobileEnv,
 } from '../mobile';
 import { MobileKeyBar } from './MobileKeyBar';
+import { CopyDialog, PasteDialog } from './TerminalClipboard';
 
 const FONT_SIZE_KEY = 'cardinal.term.fontSize';
 const KEYBAR_KEY = 'cardinal.term.keybar';
@@ -42,6 +44,10 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
   const [termFocused, setTermFocused] = useState(false);
   const [copyMode, setCopyMode] = useState<CopyModeInfo | null>(null);
   const [notice, setNotice] = useState('');
+  // 브라우저가 자동 복사를 막았을 때 "눌러서 복사" 버튼으로 다시 시도할 텍스트
+  const [pendingCopy, setPendingCopy] = useState<string | null>(null);
+  const [copyDialog, setCopyDialog] = useState<string | null>(null);
+  const [pasteDialog, setPasteDialog] = useState(false);
   const [fontSize, setFontSize] = useState<number>(() => readInitialFontSize(mobileEnv.active));
 
   const termRef = useRef<Terminal | null>(null);
@@ -67,6 +73,16 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
     setNotice(msg);
     setTimeout(() => setNotice((prev) => (prev === msg ? '' : prev)), 2200);
   }, []);
+
+  const copyToDevice = useCallback(
+    async (text: string): Promise<boolean> => {
+      const ok = await copyText(text);
+      setPendingCopy(ok ? null : text);
+      if (ok) showNotice(`복사됨 (${[...text].length.toLocaleString()}자)`);
+      return ok;
+    },
+    [showNotice],
+  );
 
   // 터미널 글자 크기 변경 시 재연결 없이 즉시 반영
   useEffect(() => {
@@ -115,6 +131,9 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
 
     setStatus('connecting');
     setCopyMode(null);
+    setPendingCopy(null);
+    setCopyDialog(null);
+    setPasteDialog(false);
     autoEnteredCopyRef.current = false;
     copyPendingUntilRef.current = 0;
 
@@ -132,7 +151,9 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
 
     const send = (msg: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
     const sendInput = (d: string) => {
-      if (!readonly && d) send({ t: 'i', d });
+      if (readonly) return;
+      // 큰 붙여넣기는 나눠 보냄. 서버가 한 번에 pty 에 쓰는 양을 작게 유지
+      for (const part of splitByBytes(d, PASTE_MAX_BYTES)) send({ t: 'i', d: part });
     };
     sendInputRef.current = sendInput;
 
@@ -150,6 +171,16 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
         return;
       }
       sendInput(d);
+    });
+
+    // tmux 복사(copy-mode, load-buffer -w)와 앱의 OSC 52 → 이 기기 클립보드.
+    // tmux 는 붙어 있는 모든 클라이언트에 보내므로, 관전 중인 기기의 클립보드는 건드리지 않음
+    const onOsc52 = term.parser.registerOscHandler(52, (data) => {
+      if (readonly) return true;
+      const res = parseOsc52(data);
+      if (res.kind === 'copy') void copyToDevice(res.text);
+      else if (res.kind === 'too-big') showNotice('너무 커서 복사하지 않음 (1MB 초과)');
+      return true;
     });
 
     // tmux copy-mode 상단 배지 `[offset/total]` 감지 (모바일 스크롤 동기화 및 종료 버튼 표시용)
@@ -398,6 +429,7 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
       cancelAnimationFrame(frame);
       ro.disconnect();
       onData.dispose();
+      onOsc52.dispose();
       onWriteParsed.dispose();
       onResize.dispose();
       ws.close();
@@ -406,7 +438,7 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
       fitRef.current = null;
       sendInputRef.current = () => {};
     };
-  }, [name, readonly]);
+  }, [name, readonly, copyToDevice, showNotice]);
 
   const handleKeySend = useCallback(
     (data: string) => {
@@ -438,21 +470,31 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
     [readonly, clearModifiers],
   );
 
+  const pasteToTerminal = useCallback((text: string) => {
+    sendInputRef.current(encodePaste(text, termRef.current?.modes.bracketedPasteMode ?? false));
+  }, []);
+
   const handlePaste = useCallback(async () => {
     if (readonly) return;
-    if (!navigator.clipboard?.readText) {
-      showNotice('클립보드 API 불가 (HTTPS 필요)');
+    const text = await readClipboard();
+    if (text === null) setPasteDialog(true);
+    else if (text) pasteToTerminal(text);
+    else showNotice('클립보드에 텍스트가 없음');
+  }, [readonly, pasteToTerminal, showNotice]);
+
+  // 선택 영역이 있으면 바로 복사, 없으면 지금 화면(스크롤 모드면 스크롤된 화면)을 창에 띄워 고르게 함
+  const handleCopy = useCallback(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const selected = term.getSelection();
+    if (selected) {
+      void copyToDevice(selected);
       return;
     }
-    try {
-      const text = await navigator.clipboard.readText();
-      if (!text) return;
-      const bracketed = termRef.current?.modes.bracketedPasteMode ?? false;
-      sendInputRef.current(bracketed ? `\x1b[200~${text}\x1b[201~` : text);
-    } catch {
-      showNotice('클립보드 읽기 거부됨');
-    }
-  }, [readonly, showNotice]);
+    const text = screenText(term.buffer.active, term.rows);
+    if (text) setCopyDialog(text);
+    else showNotice('복사할 텍스트가 없음');
+  }, [copyToDevice, showNotice]);
 
   const handleToggleKeyboard = useCallback(() => {
     const term = termRef.current;
@@ -487,6 +529,18 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
           {status === 'open' ? (readonly ? '관전 중 (입력 안 됨)' : '연결됨') : status === 'connecting' ? '연결 중…' : `끊김 (${reason})`}
         </span>
         {notice && <span className="term-notice">{notice}</span>}
+        {pendingCopy !== null && (
+          <button
+            type="button"
+            tabIndex={-1}
+            className="term-tool-btn active"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void copyToDevice(pendingCopy).then((ok) => !ok && showNotice('복사 실패'))}
+            title="브라우저가 자동 복사를 막음. 누르면 이 기기 클립보드에 복사"
+          >
+            눌러서 복사
+          </button>
+        )}
         <span className="spacer" />
         {showMobileUi && !readonly && status === 'open' && (
           <div className="term-mobile-tools">
@@ -536,6 +590,7 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
           alt={alt}
           onToggleCtrl={() => setCtrl((v) => !v)}
           onToggleAlt={() => setAlt((v) => !v)}
+          onCopy={handleCopy}
           onPaste={handlePaste}
           onToggleKeyboard={handleToggleKeyboard}
           keyboardFocused={termFocused}
@@ -544,6 +599,25 @@ export function TerminalView({ name, readonly }: { name: string; readonly: boole
           fontSize={fontSize}
           onFontSize={adjustFontSize}
           disabled={status !== 'open'}
+        />
+      )}
+      {copyDialog !== null && (
+        <CopyDialog
+          text={copyDialog}
+          onCopy={(text) => {
+            setCopyDialog(null);
+            void copyToDevice(text);
+          }}
+          onClose={() => setCopyDialog(null)}
+        />
+      )}
+      {pasteDialog && (
+        <PasteDialog
+          onSend={(text) => {
+            setPasteDialog(false);
+            pasteToTerminal(text);
+          }}
+          onClose={() => setPasteDialog(false)}
         />
       )}
     </div>
