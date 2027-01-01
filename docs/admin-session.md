@@ -42,6 +42,22 @@ tmux 관리자 세션들의 고정 작업 폴더. 코드 저장소(라이브 체
 - **예전 세션**: 저장소를 작업 폴더로 만들어진 관리자 세션은 되살려도 그 폴더 그대로라 대화와 쌓인 말투가 이어짐. 세션 기록(`sessions/<이름>/`)이 없어 새로 만들 때부터 관리자 폴더에서 뜸
 - SDK 관리자(`CARDINAL_ADMIN_BACKEND=sdk`)는 그대로 저장소에서 뜸
 
+### 예전 관리자에서 옮기기
+
+저장소에서 뜨던 관리자의 기록과 작업 내역을 관리자 폴더의 새 세션으로 넘기는 도구. `server/` 에서 실행하고, 세션을 끄거나 띄우지는 않음.
+
+```
+python -m cardinal_server.admin_migrate plan   --out DIR            초안: registry.json, history.jsonl, handoff/<세션>.md, review.md
+python -m cardinal_server.admin_migrate check  --from DIR           고친 초안 검사
+python -m cardinal_server.admin_migrate apply  --from DIR --yes     관리자 폴더에 넣기 (비어 있을 때만)
+python -m cardinal_server.admin_migrate backup --agent A --out DIR  세션 기록·DB 사본 (꺼진 세션만, --with-conversation: 대화까지)
+```
+
+- `plan` 은 카디널·에이전트 데이터를 읽기만 함. 작업은 채널 메시지·세션·git 에서 뽑은 추정이라 항목마다 `needs_review` 가 달림. 사람이 확인해 `[]` 로 비워야 `apply` 됨
+- `handoff/<세션>.md` 에는 그 캐릭터의 실제 스테이지 답 예시, 사용자 선호 후보, claude 자동 메모리, 옛 대화 위치가 들어감. 새 세션이 첫 턴에 읽음
+- 초안에는 대화 내용이 들어 있음 (권한 600, 토큰처럼 보이는 값은 가림)
+- 전환은 한 세션씩: `cardinal kill <이름>` → `sessions/<이름>/` 을 다른 곳으로 옮겨 둠 (지우지 않음) → 스테이지에서 되살리기. 되돌릴 땐 새 세션을 끄고 그 폴더를 제자리에 놓은 뒤 되살리면 예전 대화로 이어짐. `--purge` 는 되돌릴 수 없으니 쓰지 말 것
+
 ## 단일 SDK 관리자 (`CARDINAL_ADMIN_BACKEND=sdk`)
 
 - `--sdk`와 함께 `CARDINAL_ADMIN_BACKEND=sdk`를 줄 때만 사용. 이름은 `cardinal` (`CARDINAL_ADMIN`으로 바꿈, `CARDINAL_ADMIN=0`이면 끔)
