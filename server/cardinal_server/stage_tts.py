@@ -31,6 +31,8 @@ ALLOWED = re.compile(r"^v2/(generate|capabilities|controls|health|speakers(/[A-Z
 HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "content-length", "host",
        "content-encoding", "authorization", "cookie"}
 MAX_CLIP_BYTES = 12 * 1024 * 1024  # 30초 44.1kHz 16비트 모노 wav ≈ 2.6MB, 넉넉히
+# 목소리를 따로 둘 수 있는 스테이지 채널. claude 와 따로 안 정한 채널은 기본(active) 목소리
+VOICE_CHANNELS = ("agy", "codex")
 VOICE_ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -162,18 +164,45 @@ class StageTts:
     def _active_file(self) -> Path:
         return self.voices_dir / "active.json"
 
-    def active(self) -> str | None:
-        with contextlib.suppress(OSError, ValueError):
-            vid = json.loads(self._active_file().read_text()).get("id")
-            if vid and (self.voices_dir / vid / "voice.json").is_file():
-                return vid
-        return None
+    def _exists(self, vid: Any) -> bool:
+        return isinstance(vid, str) and bool(VOICE_ID.match(vid)) and (self.voices_dir / vid / "voice.json").is_file()
 
-    def set_active(self, vid: str | None) -> None:
+    def _selection(self) -> tuple[str | None, dict[str, str]]:
+        """active.json {"id": 기본, "by_channel": {채널: id}} (by_channel 은 없을 수 있음). 지워진 목소리는 뺌"""
+        d: Any = None
+        with contextlib.suppress(OSError, ValueError):
+            d = json.loads(self._active_file().read_text())
+        if not isinstance(d, dict):
+            return None, {}
+        by = d.get("by_channel")
+        by = by if isinstance(by, dict) else {}
+        vid = d.get("id")
+        return (vid if self._exists(vid) else None), {c: by[c] for c in VOICE_CHANNELS if self._exists(by.get(c))}
+
+    def _write_selection(self, vid: str | None, by: dict[str, str]) -> None:
+        self.voices_dir.mkdir(parents=True, exist_ok=True)
+        self._active_file().write_text(json.dumps({"id": vid, **({"by_channel": by} if by else {})}))
+
+    def active(self) -> str | None:
+        return self._selection()[0]
+
+    def by_channel(self) -> dict[str, str]:
+        return self._selection()[1]
+
+    def set_active(self, vid: str | None, channel: str | None = None) -> None:
+        """channel 이 없으면 기본 목소리, 있으면 그 채널만 (vid 가 None 이면 다시 기본을 따라감)"""
         if vid is not None and not (self._vdir(vid) / "voice.json").is_file():
             raise TtsError(404, f"모르는 목소리: {vid}")
-        self.voices_dir.mkdir(parents=True, exist_ok=True)
-        self._active_file().write_text(json.dumps({"id": vid}))
+        if channel is not None and channel not in VOICE_CHANNELS:
+            raise TtsError(404, f"목소리를 따로 둘 수 없는 채널: {channel}")
+        active, by = self._selection()
+        if channel is None:
+            active = vid
+        elif vid is None:
+            by.pop(channel, None)
+        else:
+            by[channel] = vid
+        self._write_selection(active, by)
 
     def list_voices(self) -> dict[str, Any]:
         out = []
@@ -184,7 +213,8 @@ class StageTts:
                     with contextlib.suppress(OSError, ValueError):
                         out.append(json.loads(f.read_text()))
         out.sort(key=lambda v: v.get("created_at", 0))
-        return {"voices": out, "active": self.active()}
+        active, by = self._selection()
+        return {"voices": out, "active": active, "by_channel": by}
 
     def get_voice(self, vid: str) -> dict[str, Any]:
         f = self._vdir(vid) / "voice.json"
@@ -249,6 +279,9 @@ class StageTts:
         for f in d.iterdir():
             f.unlink()
         d.rmdir()
-        if self.active() is None:
+        active, by = self._selection()
+        if active or by:
+            self._write_selection(active, by)
+        else:
             with contextlib.suppress(OSError):
                 self._active_file().unlink()

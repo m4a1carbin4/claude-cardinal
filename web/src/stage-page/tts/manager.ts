@@ -29,12 +29,17 @@ export interface TtsState {
     | { state: 'idle' | 'unsupported' | 'unavailable' | 'error'; note: string }
     | { state: 'loading'; note: string; progress: number }
     | { state: 'ready'; note: string; bench?: GenStats };
-  voice: SavedVoice | null; // 저장한 목소리 중 캐릭터 목소리 (없으면 기본 목소리)
+  voice: SavedVoice | null; // 저장한 목소리 중 기본 캐릭터 목소리 (없으면 엔진 기본 목소리)
+  channel: string; // 지금 보는 스테이지 채널
+  byChannel: Record<string, string> | null; // 따로 정한 채널의 목소리 id. null = 채널별 목소리를 모르는 옛 서버
   voices: SavedVoice[];
   last: (GenStats & { backend: BackendKind; underruns?: number }) | null;
   queue: number; // 생성 기다리는·생성 중인 줄
   error: string;
 }
+
+/** 기본 목소리를 그대로 쓰는 채널. 나머지는 따로 정할 수 있고, 안 정하면 기본을 따라감 */
+export const DEFAULT_CHANNEL = 'claude';
 
 const MODE_KEY = 'cardinal.stage.tts';
 // 저장한 목소리가 없을 때 캐릭터 목소리 (두 엔진 다 있는 한국어 여성 기본 목소리)
@@ -89,6 +94,8 @@ export class TtsManager {
     host: 'unknown',
     device: { state: 'idle', note: '' },
     voice: null,
+    channel: DEFAULT_CHANNEL,
+    byChannel: null,
     voices: [],
     last: null,
     queue: 0,
@@ -142,8 +149,8 @@ export class TtsManager {
 
   async refreshVoices() {
     try {
-      const { voices, active } = await voiceStore.list();
-      this.set({ voices, voice: voices.find((v) => v.id === active) ?? null });
+      const { voices, active, by_channel } = await voiceStore.list();
+      this.set({ voices, voice: voices.find((v) => v.id === active) ?? null, byChannel: by_channel ?? null });
     } catch (e) {
       this.set({ error: `목소리 목록 실패: ${(e as Error).message}` });
     }
@@ -174,13 +181,22 @@ export class TtsManager {
     this.choose();
   }
 
-  async setVoice(id: string | null) {
-    await voiceStore.setActive(id);
+  setChannel(channel: string) {
+    this.set({ channel });
+  }
+
+  /** 채널의 목소리 고르기. 기본 채널이거나 옛 서버면 기본 목소리를 바꿈 */
+  async setVoice(id: string | null, channel = this.state.channel) {
+    if (channel === DEFAULT_CHANNEL || !this.state.byChannel) await voiceStore.setActive(id);
+    else await voiceStore.setChannel(channel, id);
     await this.refreshVoices();
   }
 
-  get voice(): SavedVoice {
-    return this.state.voice ?? FALLBACK_VOICE;
+  /** 그 채널의 캐릭터가 쓸 목소리 */
+  voiceFor(channel = this.state.channel): SavedVoice {
+    const { byChannel, voices, voice } = this.state;
+    const own = channel === DEFAULT_CHANNEL ? undefined : byChannel?.[channel];
+    return (own && voices.find((v) => v.id === own)) || voice || FALLBACK_VOICE;
   }
 
   // ---- 엔진 고르기 ----
@@ -242,8 +258,8 @@ export class TtsManager {
 
   // ---- 대사 생성 ----
 
-  /** 대사 한 줄 → 감독에 넘길 오디오 (생성은 뒤에서 차례로). 말할 수 없으면 undefined (글자만) */
-  line(text: string, key?: ReplayKey): PcmInput | undefined {
+  /** 그 채널 목소리로 대사 한 줄 → 감독에 넘길 오디오 (생성은 뒤에서 차례로). 말할 수 없으면 undefined (글자만) */
+  line(text: string, channel: string, key?: ReplayKey): PcmInput | undefined {
     if (key && this.lastReply !== key.reply) {
       this.lastReply = key.reply;
       this.clips.clear();
@@ -254,7 +270,7 @@ export class TtsManager {
     if (!this.enabled || !text.trim()) return undefined;
     // 이모지·기호만 있는 줄은 읽지 않음
     if (!/[\p{L}\p{N}]/u.test(text)) return undefined;
-    const job: Job = { text, key, voice: this.voice, controller: null, abort: new AbortController(), cancelled: false };
+    const job: Job = { text, key, voice: this.voiceFor(channel), controller: null, abort: new AbortController(), cancelled: false };
     const stream = new ReadableStream<Uint8Array>({
       start: (c) => {
         job.controller = c;

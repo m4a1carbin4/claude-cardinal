@@ -56,11 +56,14 @@ async function cardinal<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const voiceStore = {
-  list: () => cardinal<{ voices: SavedVoice[]; active: string | null }>(''),
+  list: () => cardinal<{ voices: SavedVoice[]; active: string | null; by_channel?: Record<string, string> }>(''),
   save: (recipe: Partial<SavedVoice> & { name: string; source: VoiceSource }, clipWav?: Uint8Array) =>
     cardinal<SavedVoice>('', { method: 'POST', body: JSON.stringify({ recipe, clip_base64: clipWav ? b64(clipWav) : null }) }),
   remove: (id: string) => cardinal<{ ok: boolean }>(`/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   setActive: (id: string | null) => cardinal<{ active: string | null }>('/active', { method: 'PUT', body: JSON.stringify({ id }) }),
+  /** 그 채널만 (id 가 null 이면 기본 목소리를 따라감) */
+  setChannel: (channel: string, id: string | null) =>
+    cardinal<unknown>(`/active/${encodeURIComponent(channel)}`, { method: 'PUT', body: JSON.stringify({ id }) }),
   clip: (id: string) => cardinal<Blob>(`/${encodeURIComponent(id)}/clip`),
 };
 

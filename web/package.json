@@ -13,6 +13,7 @@
     "test:stage-console": "node --test tests/stage-console.browser.mjs",
     "test:stage-routes": "node --test tests/stage-routes.browser.mjs",
     "test:stage-files": "node --test tests/stage-files.browser.mjs",
+    "test:stage-voices": "node --test tests/stage-voices.browser.mjs",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {

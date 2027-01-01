@@ -1174,7 +1174,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tts.set_active(body.id)
         except TtsError as e:
             raise tts_err(e)
-        return {"active": tts.active()}
+        return {"active": tts.active(), "by_channel": tts.by_channel()}
+
+    # 채널별 목소리 (agy·codex). 경로를 나눠서 이걸 모르는 옛 서버가 기본 목소리를 바꿔 버리지 않게 함
+    @app.put("/api/stage/voices/active/{channel}", dependencies=api)
+    async def stage_voice_channel(channel: str, body: ActiveVoiceIn):
+        try:
+            tts.set_active(body.id, channel)
+        except TtsError as e:
+            raise tts_err(e)
+        return {"active": tts.active(), "by_channel": tts.by_channel()}
 
     @app.get("/api/stage/voices/{vid}/clip", dependencies=api)
     async def stage_voice_clip(vid: str):

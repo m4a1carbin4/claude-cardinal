@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import type { PcmInput } from './player';
 import { BOOSTS, mediaFirst, outputSettings, setOutputSettings, type OutputMode, type OutputSettings } from '../../asr/route';
 import { Designer } from './designer';
-import { FALLBACK_VOICE, type TtsManager, type TtsMode, type TtsState } from './manager';
+import { DEFAULT_CHANNEL, FALLBACK_VOICE, type TtsManager, type TtsMode, type TtsState } from './manager';
 import './tts.css';
 
 const MODES: { id: TtsMode; label: string; hint: string }[] = [
@@ -13,6 +13,11 @@ const MODES: { id: TtsMode; label: string; hint: string }[] = [
   { id: 'host', label: '호스트 CPU', hint: '카디널 서버 컴퓨터의 zonos3-server(CPU) 로 생성. 이 브라우저의 GPU(WebGPU)는 안 씀 (기기 엔진도 안 불러옴)' },
   { id: 'off', label: '끔', hint: '말풍선만' },
 ];
+
+export interface VoiceChannel {
+  id: string;
+  label: string;
+}
 
 const OUTPUTS: { id: OutputMode; label: string; hint: string }[] = [
   { id: 'auto', label: '자동', hint: '폰·태블릿은 미디어 우선, PC 는 기존 방식' },
@@ -28,7 +33,13 @@ export function useTts(tts: TtsManager): TtsState {
   return s;
 }
 
-function TtsPanel({ tts, onTest }: { tts: TtsManager; onTest: (text: string, audio: PcmInput) => void }) {
+interface PanelProps {
+  tts: TtsManager;
+  channels: VoiceChannel[];
+  onTest: (text: string, audio: PcmInput) => void;
+}
+
+function TtsPanel({ tts, channels, onTest }: PanelProps) {
   const s = useTts(tts);
   const [open, setOpen] = useState(false);
   const [designer, setDesigner] = useState(false);
@@ -37,7 +48,12 @@ function TtsPanel({ tts, onTest }: { tts: TtsManager; onTest: (text: string, aud
     setOutputSettings(patch);
     setOutput(outputSettings());
   };
-  const voiceName = s.voice?.name ?? FALLBACK_VOICE.name;
+  const voiceName = tts.voiceFor().name;
+  const [voiceError, setVoiceError] = useState('');
+  const pickVoice = (id: string, channel: string) => {
+    setVoiceError('');
+    tts.setVoice(id || null, channel).catch((e: Error) => setVoiceError(`목소리를 못 바꿈: ${e.message}`));
+  };
   const dot = s.active ? 'ok' : s.mode === 'off' ? '' : s.device.state === 'loading' ? 'busy' : 'warn';
   const engine = s.active === 'device' ? '기기' : s.active === 'host' ? '호스트' : s.mode === 'off' ? '끔' : '못 씀';
 
@@ -87,17 +103,30 @@ function TtsPanel({ tts, onTest }: { tts: TtsManager; onTest: (text: string, aud
           )}
           {s.queue > 0 && <div className="small muted">생성 대기 {s.queue}줄</div>}
           {s.error && <div className="small err-text">{s.error}</div>}
-          <label className="tts-row">
-            캐릭터 목소리
-            <select value={s.voice?.id ?? ''} onChange={(e) => void tts.setVoice(e.target.value || null)}>
-              <option value="">{FALLBACK_VOICE.name}</option>
-              {s.voices.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="small">캐릭터 목소리</div>
+          {channels
+            .filter((c) => c.id === DEFAULT_CHANNEL || s.byChannel)
+            .map((c) => {
+              const base = c.id === DEFAULT_CHANNEL;
+              return (
+                <label key={c.id} className="tts-row">
+                  {s.byChannel ? c.label : '모든 채널'}
+                  <select
+                    data-voice-channel={c.id}
+                    value={(base ? s.voice?.id : s.byChannel?.[c.id]) ?? ''}
+                    onChange={(e) => pickVoice(e.target.value, c.id)}
+                  >
+                    <option value="">{base ? FALLBACK_VOICE.name : `Claude 와 같게 (${(s.voice ?? FALLBACK_VOICE).name})`}</option>
+                    {s.voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+          {voiceError && <div className="small err-text">{voiceError}</div>}
           <div className="small">소리 출력</div>
           <div className="voice-modes" role="radiogroup" aria-label="소리 출력">
             {OUTPUTS.map((o) => (
@@ -144,6 +173,6 @@ function TtsPanel({ tts, onTest }: { tts: TtsManager; onTest: (text: string, aud
 }
 
 /** onTest: 디자인 창의 "들어보기"를 캐릭터가 말하게 (입 모양까지) */
-export function mountTts(host: HTMLElement, tts: TtsManager, onTest: (text: string, audio: PcmInput) => void) {
-  createRoot(host).render(<TtsPanel tts={tts} onTest={onTest} />);
+export function mountTts(host: HTMLElement, tts: TtsManager, channels: VoiceChannel[], onTest: (text: string, audio: PcmInput) => void) {
+  createRoot(host).render(<TtsPanel tts={tts} channels={channels} onTest={onTest} />);
 }
