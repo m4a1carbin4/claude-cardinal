@@ -2,6 +2,7 @@
 // 내 말 = 오른쪽 말풍선, 세션 답 = 왼쪽 글 (코드 블록·`코드`·**굵게** 정도만 서식), 알림 = 가운데 작은 줄.
 
 import { fmtSize } from '../format';
+import { openViewer, plainClick, type ViewFile } from './viewer';
 
 const MAX_ROWS = 200; // 오래된 것부터 지워 DOM 을 가볍게
 const STICK_PX = 80; // 이만큼 이내로 바닥에 붙어 있으면 새 글에 따라 내려감
@@ -70,11 +71,20 @@ const label = (f: ChatFile) => `📎 ${f.filename}${f.size == null ? '' : ` (${f
 function renderFiles(files: ChatFile[]): HTMLElement {
   const box = document.createElement('div');
   box.className = 'files';
-  for (const f of files) {
+  const views = files.map((f): ViewFile => ({
+    name: f.filename, size: f.size, url: f.url, download: `${f.url}${f.url.includes('?') ? '&' : '?'}download=true`,
+  }));
+  files.forEach((f, i) => {
     const a = document.createElement('a');
     a.href = f.url;
     a.target = '_blank';
     a.rel = 'noreferrer';
+    // 페이지 안에서 미리보기. 새 탭·새 창으로 여는 클릭은 링크 그대로
+    a.addEventListener('click', (e) => {
+      if (!plainClick(e)) return;
+      e.preventDefault();
+      openViewer(views, views[i]);
+    });
     if (/\.(png|jpe?g|gif|webp|avif)$/i.test(f.filename)) {
       const img = document.createElement('img');
       img.src = f.url;
@@ -86,7 +96,7 @@ function renderFiles(files: ChatFile[]): HTMLElement {
     } else a.append(label(f));
     a.title = f.filename;
     box.append(a);
-  }
+  });
   return box;
 }
 

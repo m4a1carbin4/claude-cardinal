@@ -77,11 +77,24 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 - /home/me/.cardinal/drive/stage-uploads/in/claude/2027-01-01/화면.png (image/png, 120KB) · 드라이브 /stage-uploads/in/claude/2027-01-01/화면.png
 ```
 
-**받기 (세션 → 사람)**: `reply`·`router_send` 의 `files` 로 보낸 파일(최대 10개·각 10MB, 도구의 한도). 대화에 그림은 썸네일, 나머지는 `📎 이름 (크기)` 로 나오고 누르면 열림. HTML·SVG 처럼 스크립트가 돌 수 있는 파일은 열지 않고 받기만 함.
+**받기 (세션 → 사람)**: `reply`·`router_send` 의 `files` 로 보낸 파일(최대 10개·각 10MB, 도구의 한도). 대화에 그림은 썸네일, 나머지는 `📎 이름 (크기)` 로 나오고 누르면 [미리보기 창](#미리보기-창)으로 열림. 새 탭으로 열 때 HTML·SVG 처럼 스크립트가 돌 수 있는 파일은 받기만 함.
 
 - 링크는 `/api/stage/drive/<드라이브 경로>`. 드라이브에서 지우거나 옮긴 파일은 이름만 남음
 - 드라이브에 두기 전에 보낸 첨부는 `~/.cardinal/outbox/stage/` 에 그대로 있고 `/api/stage/files/<메시지>/<번호>` 로 계속 열림
 - `event_history` 에도 나옴: 사람이 붙인 것은 `attachments`, 세션이 보낸 것은 `files` (`drive_path` 포함)
+
+### 미리보기 창
+
+대화 첨부(보낸 것·받은 것)와 드라이브 패널의 파일은 새 탭이 아니라 스테이지 위 창에서 열린다 (`viewer.ts`). 페이지를 떠나지 않으므로 `/ws/stage`·답변 음성·계속 듣기가 이어짐.
+
+- 그림: 누르거나 `⤢` 로 원본 크기 ↔ 화면 맞춤. 같은 글(드라이브는 같은 폴더)의 그림은 `‹` `›`·화살표 키·밀기로 넘김
+- 영상·음성: 눌러야 재생되고, 닫으면 멈춤. PDF 는 그대로, 글은 2MB 까지(HTML 도 소스로). 그 밖은 이름·크기와 받기 버튼
+- `↗` 새 탭, `⬇` 받기. `Ctrl`/`⌘`/`Shift`/가운데 클릭은 전처럼 새 탭·새 창
+- 닫기: `✕`, 바깥 누르기, `Esc`, 뒤로 가기. 콘솔과 겹치면 나중에 연 것부터 닫힘
+- **영상·음성에서 소리가 나는 동안**은 답변 재생과 같은 규칙(아래 "목소리"의 출력 설정)을 따름
+  - 계속 듣기는 켜진 채 쉼(영상 소리를 받아 적지 않게). 멈추거나 끝나거나 음소거하거나 닫으면 다시 들음. 잠깐 멈춤·탐색은 0.5초까지 이어진 것으로 봄
+  - 미디어 우선 출력(폰 기본)이면 마이크를 먼저 닫고 재생해서 시작이 0.5초쯤 늦음
+  - 읽던 답변은 멈추고(`↻ 다시 재생` 으로 들음), 그사이 온 답변은 글로 먼저 보이고 소리는 재생이 멈춘 뒤에 남
 
 **라우트**: 관리자 세션이 뜰 때 서버가 자기 채널에 기본 라우트를 붙임 (모든 메시지, `history` 100, `history_source` db, `allow_send`). 다른 채널과 똑같이 웹 UI 나 `route_list` / `route_add` / `route_delete` 로 바꿈.
 
@@ -115,7 +128,7 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 - 좁은 화면(700px 이하: 폰·좁은 창·카디널 타일 칸): **처음엔 접혀 있어서** 캐릭터와 입력창만 보임. 열면 패널이 화면을 덮되 아래 입력창은 그대로 보여서, 대화를 보면서 이어 쓸 수 있음.
 - 창 크기를 바꾸거나 폰을 돌려 700px 을 넘나들면 그쪽 기본값(넓으면 열림, 좁으면 접힘)으로 바뀜.
 
-**왼쪽 드라이브 패널**: 모든 세션 폴더(`/sessions/*`)와 공용 폴더(`/shared`)를 보고, 파일을 올리고, 새 폴더를 만듦. 그림·영상·소리·PDF·글(2MB 까지)은 패널 안에서 보이고, `↗` 새 탭, `⬇` 받기. 세션이 파일을 올리면 보고 있던 폴더가 바로 바뀜. 고치기·지우기는 콘솔 드라이브 탭에서.
+**왼쪽 드라이브 패널**: 모든 세션 폴더(`/sessions/*`)와 공용 폴더(`/shared`)를 보고, 파일을 올리고, 새 폴더를 만듦. 파일을 누르면 [미리보기 창](#미리보기-창)으로 열림. 세션이 파일을 올리면 보고 있던 폴더가 바로 바뀜. 고치기·지우기는 콘솔 드라이브 탭에서.
 
 - **올리기**: `⬆ 올리기` 로 고르거나(여러 개) 패널에 끌어다 놓으면 지금 보는 폴더에 올라감. 파일마다 진행 막대가 나오고, 실패한 것만 이유와 함께 남음. 같은 이름이 있으면 `a (1).txt` 로. 폴더째로는 못 올림. 하나당 한도는 웹드라이브와 같음 (`CARDINAL_DRIVE_MAX_MB`, 기본 1024)
 - **새 폴더**: `+ 폴더` 를 누르고 이름을 넣으면 지금 폴더 안에 생김
@@ -205,7 +218,7 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 ### 채널 테스트
 
 - `cd server && uv run python -m unittest discover -s tests`: 라우트 매칭, 이벤트·답장·먼저 보내기·이전 대화(MCP 도구까지), 파일 주고받기, 기록 옮기기, 경로 방어
-- `cd web && pnpm build && pnpm test:stage-console`: 같은 서버로 콘솔 오버레이를 여닫는 동안 연결·마이크·인식 워커가 이어지는지, 뒤로 가기, 폰 키보드 위 키바를 검사 (음성 모델·합성·터미널은 모의, 키보드는 창 줄이기로 흉내)
+- `cd web && pnpm build && pnpm test:stage-console`: 같은 서버로 콘솔 오버레이와 미리보기 창을 여닫는 동안 연결·마이크·인식 워커가 이어지는지, 뒤로 가기, 폰 키보드 위 키바를 검사 (음성 모델·합성·터미널은 모의, 키보드는 창 줄이기로 흉내)
 - `cd web && pnpm build && pnpm test:stage-files`: 드라이브 패널 올리기·새 폴더, 첨부 보내기·받기(고르기·끌어다 놓기·붙여 넣기·실패), 폰 화면
 - `cd web && pnpm build && pnpm test:stage-routes`: `/`·`/console`·`/stage` 와 옛 북마크를 카디널 서버와 vite preview(launch.sh) 양쪽에서
 - `cd web && pnpm build && pnpm test:stage-channel`: 임시 홈·임의 포트에 진짜 서버를 띄우고(`server/tests/stage_server.py`, 세션은 가짜) 브라우저로 왕복·음성·드라이브 패널·화면 폭을 검사. `PYTHON`(기본 `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS`(스크린샷 폴더)
@@ -408,7 +421,7 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 | 파일 | |
 | --- | --- |
-| `web/index.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `attach.ts` 입력창 첨부, `files.ts` 끌어다 놓기·붙여 넣기, `console.ts` 콘솔 오버레이 (콘솔 쪽은 `web/src/embed.ts`), `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
+| `web/index.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `attach.ts` 입력창 첨부, `files.ts` 끌어다 놓기·붙여 넣기, `viewer.ts` 미리보기 창, `modal.ts` 겹치는 창, `console.ts` 콘솔 오버레이 (콘솔 쪽은 `web/src/embed.ts`), `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
 | `web/src/stage-page/wake.ts` | 호출어: 이름으로 시작하는지 (자모로 풀어 비슷한 것까지) |
 | `web/src/stage-page/tts/` | 목소리: `backend.ts` 엔진 둘(기기·호스트)·스트리밍 생성·wav/npy/slerp, `player.ts` 빈틈 없는 PCM 재생(입 모양), `manager.ts` 엔진 고르기·대사 생성 큐·끊기, `voices.ts` 목소리 저장소·엔진별 화자 필드, `panel.tsx` 패널 줄, `designer.tsx` 목소리 디자인 창 |
 | `server/cardinal_server/stage_tts.py` | 호스트 TTS 프록시(스트리밍 그대로), zonos3-server 띄우기·끄기, 목소리 저장소 |

@@ -6,78 +6,17 @@ import { api, driveFileUrl, uploadFiles } from '../api';
 import { fmtSize } from '../format';
 import type { DriveDir, DriveEntry } from '../types';
 import { droppedFiles, hasFiles } from './files';
+import { openViewer, plainClick, updateViewer, type ViewFile } from './viewer';
 
-const TEXT_BYTES = 2 * 1024 * 1024; // 서버 MAX_TEXT_BYTES
-const TEXT_SHOWN = 200_000; // 화면에 그리는 글자 수
 const CHANGED = 'stage-drive-changed';
 
-type Kind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'none';
-
-function kindOf(e: DriveEntry): Kind {
-  const t = e.content_type ?? '';
-  if (t.startsWith('image/')) return 'image';
-  if (t.startsWith('video/') && !/\.ts$/i.test(e.name)) return 'video'; // .ts 는 타입스크립트로 봄
-  if (t.startsWith('audio/')) return 'audio';
-  // PDF 를 못 그리는 브라우저(안드로이드)는 미리보기를 여는 순간 파일을 받아 버림
-  if (t === 'application/pdf') return navigator.pdfViewerEnabled === false ? 'none' : 'pdf';
-  // 나머지는 글로 읽어 보고, UTF-8 이 아니면 서버가 거절함
-  return (e.size ?? 0) <= TEXT_BYTES ? 'text' : 'none';
-}
-
-function TextPreview({ entry }: { entry: DriveEntry }) {
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let off = false;
-    api.driveReadText(entry.path).then(
-      (r) => !off && setText(r.content),
-      (e) => !off && setError((e as Error).message),
-    );
-    return () => {
-      off = true;
-    };
-  }, [entry.path, entry.mtime]);
-  if (error) return <p className="dr-empty">미리보기 안 됨: {error}</p>;
-  if (text === null) return <p className="dr-empty">읽는 중…</p>;
-  return (
-    <>
-      <pre className="dr-text">{text.slice(0, TEXT_SHOWN)}</pre>
-      {text.length > TEXT_SHOWN && <p className="dr-empty">앞부분만 보여 줌. 전체는 새 탭으로 열기</p>}
-    </>
-  );
-}
-
-function Preview({ entry, onClose }: { entry: DriveEntry; onClose: () => void }) {
-  const kind = kindOf(entry);
-  // 같은 경로를 덮어써도 새 내용이 보이게
-  const src = `${driveFileUrl(entry.path)}&v=${entry.mtime}`;
-  return (
-    <div className="dr-preview">
-      <div className="dr-bar">
-        <button type="button" className="st-mini" onClick={onClose}>
-          ← 목록
-        </button>
-        <span className="dr-name" title={entry.path}>
-          {entry.name}
-        </span>
-        <a className="st-mini" href={driveFileUrl(entry.path)} target="_blank" rel="noreferrer" title="새 탭으로 열기">
-          ↗
-        </a>
-        <a className="st-mini" href={driveFileUrl(entry.path, true)} title="받기">
-          ⬇
-        </a>
-      </div>
-      <div className="dr-view" data-kind={kind}>
-        {kind === 'image' && <img src={src} alt={entry.name} />}
-        {kind === 'video' && <video src={src} controls playsInline />}
-        {kind === 'audio' && <audio src={src} controls />}
-        {kind === 'pdf' && <iframe src={src} title={entry.name} />}
-        {kind === 'text' && <TextPreview entry={entry} />}
-        {kind === 'none' && <p className="dr-empty">미리보기 없음 ({fmtSize(entry.size)}). 받아서 보세요</p>}
-      </div>
-    </div>
-  );
-}
+const viewOf = (e: DriveEntry): ViewFile => ({
+  name: e.name,
+  path: e.path,
+  size: e.size,
+  url: `${driveFileUrl(e.path)}&v=${e.mtime}`, // 같은 경로를 덮어써도 새 내용이 보이게
+  download: driveFileUrl(e.path, true),
+});
 
 interface Upload {
   id: number;
@@ -92,7 +31,6 @@ function StageDrive() {
   const [dir, setDir] = useState<DriveDir | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
-  const [open, setOpen] = useState<DriveEntry | null>(null);
   const [tick, setTick] = useState(0);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [newDir, setNewDir] = useState<string | null>(null);
@@ -108,7 +46,7 @@ function StageDrive() {
         setDir(d);
         setError('');
         // 보고 있는 파일이 바뀌었으면 새 내용으로
-        setOpen((o) => (o ? (d.entries.find((e) => e.path === o.path) ?? o) : o));
+        updateViewer(d.entries.filter((e) => e.type === 'file').map(viewOf));
       },
       (e) => !off && setError((e as Error).message),
     );
@@ -181,7 +119,12 @@ function StageDrive() {
     return dir?.entries.filter((e) => !q || e.name.toLowerCase().includes(q)) ?? [];
   }, [dir, filter]);
 
-  if (open) return <Preview entry={open} onClose={() => setOpen(null)} />;
+  function view(file: DriveEntry) {
+    const files = shown.filter((e) => e.type === 'file');
+    const views = files.map(viewOf);
+    openViewer(views, views[files.indexOf(file)]);
+  }
+
   return (
     <div
       className={`dr-browse${drag ? ' drag' : ''}`}
@@ -286,11 +229,28 @@ function StageDrive() {
       <ul className="dr-list">
         {shown.map((e) => (
           <li key={e.path}>
-            <button type="button" onClick={() => (e.type === 'dir' ? go(e.path) : setOpen(e))} title={e.path}>
-              <span aria-hidden>{e.type === 'dir' ? '📁' : '📄'}</span>
-              <span className="dr-name">{e.name}</span>
-              {e.type === 'file' && <span className="dr-size">{fmtSize(e.size)}</span>}
-            </button>
+            {e.type === 'dir' ? (
+              <button type="button" onClick={() => go(e.path)} title={e.path}>
+                <span aria-hidden>📁</span>
+                <span className="dr-name">{e.name}</span>
+              </button>
+            ) : (
+              <a
+                href={driveFileUrl(e.path)}
+                target="_blank"
+                rel="noreferrer"
+                title={e.path}
+                onClick={(ev) => {
+                  if (!plainClick(ev)) return;
+                  ev.preventDefault();
+                  view(e);
+                }}
+              >
+                <span aria-hidden>📄</span>
+                <span className="dr-name">{e.name}</span>
+                <span className="dr-size">{fmtSize(e.size)}</span>
+              </a>
+            )}
           </li>
         ))}
         {dir && !shown.length && <li className="dr-empty">{filter ? '찾는 이름 없음' : '비어 있음'}</li>}

@@ -112,7 +112,12 @@ export function setReplying(on: boolean) {
 // 답이 온 때와 실제 오디오 재생은 각각 끝나는 시점이 다르다. 재생이 끝난 뒤
 // 짧은 잔향까지 기다린 다음 마이크와 호출어 후속 대화 시간을 함께 재개한다.
 const playback = { paused: false, follow: false, timer: 0, subs: new Set<(paused: boolean) => void>() };
-export function setPlayback(playing: boolean) {
+// 소리를 내는 것은 답변 음성과 미리보기의 영상·음성(viewer.ts) 둘. 둘 다 멈춰야 다시 듣는다.
+const playingBy = new Set<'reply' | 'media'>();
+export function setPlayback(on: boolean, by: 'reply' | 'media' = 'reply') {
+  if (on) playingBy.add(by);
+  else playingBy.delete(by);
+  const playing = playingBy.size > 0;
   clearTimeout(playback.timer);
   if (playing && !playback.paused) {
     beginPlayback();
@@ -557,7 +562,7 @@ export function StageVoice({
               : '🎧 듣는 중';
   const state = recording || speaking ? 'recording' : listening && !paused ? 'listening' : '';
   const status =
-    paused && listening ? '답변 재생이 끝나면 다시 듣습니다' :
+    paused && listening ? '재생이 끝나면 다시 듣습니다' :
     loading ? `${singlePass ? '실시간 음성 모델' : '최종 전사 모델'} ${Math.round(loading.progress)}%` :
     pending > 0 ? `${singlePass ? '문장 마무리 중' : '최종 전사 중'}${pending > 1 ? ` (${pending})` : ''}…` :
     preparing ? `${MODEL_NAME[preparing.model]} 준비 중 ${preparing.progress}%` :

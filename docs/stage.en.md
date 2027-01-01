@@ -75,11 +75,24 @@ Dates use the server's clock. A name clash gets a number (`a (1).png`), and any 
 - /home/me/.cardinal/drive/stage-uploads/in/claude/2027-01-01/screen.png (image/png, 120KB) · 드라이브 /stage-uploads/in/claude/2027-01-01/screen.png
 ```
 
-**Receiving (session → person)**: files sent with `files` on `reply` or `router_send` (the tools' limit: 10 files, 10 MB each). In the chat, images are thumbnails and the rest `📎 name (size)`; click to open. Files that could run scripts, such as HTML and SVG, only download.
+**Receiving (session → person)**: files sent with `files` on `reply` or `router_send` (the tools' limit: 10 files, 10 MB each). In the chat, images are thumbnails and the rest `📎 name (size)`; click to open the [preview window](#preview-window). In a new tab, files that could run scripts, such as HTML and SVG, only download.
 
 - Links are `/api/stage/drive/<drive path>`. A file deleted or moved in the drive leaves just its name
 - Attachments sent before this stay in `~/.cardinal/outbox/stage/` and still open at `/api/stage/files/<message>/<index>`
 - `event_history` lists them too: what the person attached under `attachments`, what the session sent under `files` (with `drive_path`)
+
+### Preview window
+
+Chat attachments (sent and received) and drive panel files open in a window over the Stage, not a new tab (`viewer.ts`). The page stays, so `/ws/stage`, spoken replies and continuous listening carry on.
+
+- Images: click or `⤢` toggles original size and fit. `‹` `›`, arrow keys or a swipe move between the images of the same message (or drive folder)
+- Video and audio play when you press play and stop on close. PDFs show as they are, text up to 2 MB (HTML as source). Anything else shows its name, size and a download button
+- `↗` opens a new tab, `⬇` downloads. `Ctrl`/`⌘`/`Shift`/middle click still open a new tab or window
+- Close with `✕`, a click outside, `Esc` or Back. If the console is also open, the last one opened closes first
+- **While a video or audio file is audible** it follows the same rules as a spoken reply (the output setting under the voice section)
+  - Continuous listening stays on but rests, so the clip is not transcribed. It resumes when the clip is paused, ends, is muted or is closed. A pause or seek under 0.5 s counts as still playing
+  - With media-first output (the phone default) the microphone closes before playback, so it starts about 0.5 s late
+  - A reply being read stops (`↻` replays it). Replies that arrive meanwhile show as text at once and are read after the clip stops
 
 **Routes**: when an admin session starts, the server adds a default route for its own channel (all messages, `history` 100, `history_source` db, `allow_send`). Change it like any other route, in the web UI or with `route_list` / `route_add` / `route_delete`.
 
@@ -113,7 +126,7 @@ The old stage worked by watching the admin sessions' transcripts and screens. As
 - Narrow screens (700 px or less: phones, narrow windows, Cardinal tile panes): **collapsed at first**, so you see just the character and the input box. Opened, the panel covers the screen but leaves the input box visible at the bottom, so you can keep typing while reading.
 - Resizing the window or rotating the phone across 700 px switches to that side's default (open when wide, collapsed when narrow).
 
-**Left-hand drive panel**: browse every session folder (`/sessions/*`) and the shared one (`/shared`), upload files and create folders. Images, video, audio, PDF and text (up to 2 MB) open inside the panel; `↗` opens a new tab, `⬇` downloads. When a session adds a file, the folder you are viewing updates. Edit and delete in the console's drive tab.
+**Left-hand drive panel**: browse every session folder (`/sessions/*`) and the shared one (`/shared`), upload files and create folders. Clicking a file opens the [preview window](#preview-window). When a session adds a file, the folder you are viewing updates. Edit and delete in the console's drive tab.
 
 - **Upload**: pick files with `⬆ 올리기` (several at once) or drop them on the panel; they go to the folder you are viewing. Each file has its own progress bar, and only failed ones stay listed, with the reason. A name clash becomes `a (1).txt`. Whole folders can't be uploaded. The per-file limit is the web drive's (`CARDINAL_DRIVE_MAX_MB`, default 1024)
 - **New folder**: press `+ 폴더` and type a name to create it inside the current folder
@@ -202,7 +215,7 @@ Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay 
 ### Channel tests
 
 - `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), files both ways, the import, path guards
-- `cd web && pnpm build && pnpm test:stage-console`: on the same server, checks that the connection, microphone and recogniser survive opening and closing the console, plus Back and the key bar above a phone keyboard (speech models, synthesis and the terminal are mocked; the keyboard is simulated by shrinking the viewport)
+- `cd web && pnpm build && pnpm test:stage-console`: on the same server, checks that the connection, microphone and recogniser survive opening and closing the console and the preview window (with a clip resting the microphone and delaying replies), plus Back and the key bar above a phone keyboard (speech models, synthesis and the terminal are mocked; the keyboard is simulated by shrinking the viewport)
 - `cd web && pnpm build && pnpm test:stage-files`: drive panel uploads and folders, attachments both ways (pick, drop, paste, failure), a phone screen
 - `cd web && pnpm build && pnpm test:stage-routes`: `/`, `/console`, `/stage` and old bookmarks, on both the Cardinal server and vite preview (launch.sh)
 - `cd web && pnpm build && pnpm test:stage-channel`: starts a real server on a temporary home and random port (`server/tests/stage_server.py`, fake sessions) and checks the round trip, speech, the drive panel and screen widths in a browser. `PYTHON` (default `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS` (screenshot folder)
@@ -307,7 +320,7 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 
 | File | |
 | --- | --- |
-| `web/index.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `attach.ts` input attachments, `files.ts` drop and paste, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
+| `web/index.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `attach.ts` input attachments, `files.ts` drop and paste, `viewer.ts` preview window, `modal.ts` stacked windows, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/` | `route.ts` opens and closes microphones and picks media or call output, `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |

@@ -123,9 +123,10 @@ test('Stage works as a routed channel with a drive panel', { timeout: 120_000 },
   assert.deepEqual([both[2].left, both[2].right], [both[1].right, both[0].left]); // 캐릭터 무대는 둘 사이
   await drive.getByText('shared', { exact: true }).click();
   await drive.getByText('메모.md').click();
-  await drive.getByText('스테이지에서 보는 글').waitFor();
+  const viewer = page.locator('#viewer');
+  await viewer.getByText('스테이지에서 보는 글').waitFor();
   await shot('2-drive-text-preview');
-  await drive.getByText('← 목록').click();
+  await viewer.getByRole('button', { name: '미리보기 닫기' }).click();
   // 세션이 파일을 올리면 바로 보임
   await tool('e2e-claude', 'drive_write', { path: '/shared/새파일.txt', content: 'x' });
   await drive.getByText('새파일.txt').waitFor();
@@ -134,7 +135,8 @@ test('Stage works as a routed channel with a drive panel', { timeout: 120_000 },
   for (const name of ['other-session', 'e2e-claude', 'e2e-worker']) await drive.getByText(name, { exact: true }).waitFor();
   await drive.getByText('other-session', { exact: true }).click();
   await drive.getByText('banner.png').click();
-  await page.waitForFunction(() => document.querySelector('.dr-view img')?.naturalWidth > 1);
+  await page.waitForFunction(() => document.querySelector('#viewer img')?.naturalWidth > 1);
+  await page.keyboard.press('Escape');
   await driveBtn.click();
   assert.ok(await drive.isHidden());
   assert.equal((await box('#stage')).left, 0);

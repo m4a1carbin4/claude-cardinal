@@ -13,10 +13,11 @@ import { ReplyHistory, type Line } from './lines';
 import { mountMic, setPlayback, setReplying } from './mic';
 import { createNotifier } from './notify';
 import { pranaCharacter, pranaEmotion, pranaModel } from './prana';
-import { unlockMedia } from '../asr/route';
+import { mediaReady, playingMedia, unlockMedia } from '../asr/route';
 import { TtsManager } from './tts/manager';
 import { mountTts } from './tts/panel';
 import { stagePlayer, type PcmInput } from './tts/player';
+import { mountViewer, plainClick } from './viewer';
 import './stage.css';
 
 const READ_ALL_KEY = 'cardinal.stage.readAll';
@@ -226,7 +227,8 @@ let stage: CharacterStage | null = null;
 let mountedAgent: AdminAgent | null = null;
 let stageReady: Promise<void> = Promise.resolve();
 let speechGen = 0; // hush/교체 시 이전 대기 대사 무효화
-let waiting = 0; // 캐릭터 준비를 기다리는 대사
+let waiting = 0; // 캐릭터 준비나 미리보기 재생이 끝나기를 기다리는 대사
+let clip: { idle: Promise<void>; end: () => void } | null = null; // 미리보기에서 영상·음성이 소리를 내는 중
 
 function updatePlaybackButtons() {
   const busy = waiting > 0 || !!stage?.agent.busy;
@@ -291,6 +293,7 @@ async function say(line: Line, options?: { preview?: PcmInput; reply?: Line[] })
   waiting++;
   updatePlaybackButtons();
   await stageReady;
+  while (clip && (preview || tts.enabled)) await clip.idle; // 영상과 겹쳐 말하지 않음
   if (gen !== speechGen || !stage) {
     await preview?.stream.cancel().catch(() => {});
     return;
@@ -577,15 +580,31 @@ const consoleOverlay = mountConsole($('console'), () => {
   if (stored && stored !== token) location.reload();
 });
 chatLink.addEventListener('click', (e) => {
-  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (!plainClick(e)) return;
   e.preventDefault();
   consoleOverlay.open(channels[activeAgent]?.sessions[0] ?? null);
+});
+
+// 대화 첨부·드라이브 파일 미리보기. 영상·음성 소리가 나는 동안은 답변 음성과 같은 규칙으로 마이크를 쉬고(스피커 소리를 안 받아 적게),
+// 읽던 답변은 멈추고(↻ 로 다시 들음) 그사이 온 답변은 재생이 멈춘 뒤에 읽는다
+const viewer = mountViewer($('viewer'), (on) => {
+  if (on) {
+    let end!: () => void;
+    clip = { idle: new Promise((resolve) => (end = resolve)), end };
+    setPlayback(true, 'media');
+    hush();
+    return playingMedia() ? mediaReady() : undefined;
+  }
+  setPlayback(false, 'media');
+  clip?.end();
+  clip = null;
 });
 
 // 앱의 답변 알림을 눌러 들어옴: 그 채널로 바꾸고, 온 글을 바로 읽게 대화 패널을 엶
 onAppChannel((a) => {
   if (!isAdminAgent(a)) return;
   consoleOverlay.close();
+  viewer.close();
   openChannel(a);
   panelToggle.set(true);
 });

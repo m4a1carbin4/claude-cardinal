@@ -200,11 +200,16 @@ export function beginPlayback() {
 }
 export const playingMedia = () => playing && media;
 
+/** 미디어로 낼 준비: 마이크가 닫히기를 기다렸다가 바꾼다. 우리 AudioContext 를 안 거치는 <video>·<audio> 도 이것만 기다리면 된다. */
+export async function mediaReady() {
+  await micClosed();
+  if (playingMedia() && !mics) setSession('playback'); // 다른 녹음이 아직 쓰는 중이면 끊지 않는다
+}
+
 /** 소리를 내기 직전: 마이크가 닫히기를 기다렸다가 미디어로 바꾼다. 소리를 시작해도 되는 시각(재생 컨텍스트 기준)을 돌려준다. */
 export async function startMedia() {
-  await micClosed();
+  await mediaReady();
   if (!playingMedia()) return 0; // 기다리는 사이 중단됨
-  if (!mics) setSession('playback'); // 다른 녹음이 아직 쓰는 중이면 끊지 않는다
   const ctx = mediaContext();
   await ctx.resume();
   return (audibleFrom ??= ctx.currentTime + LEAD_S);
