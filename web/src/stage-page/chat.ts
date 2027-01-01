@@ -1,6 +1,8 @@
 // 스테이지 오른쪽 대화 패널의 대화 목록 (ChatGPT 식). DOM 을 직접 만들고 innerHTML 은 안 씀.
 // 내 말 = 오른쪽 말풍선, 세션 답 = 왼쪽 글 (코드 블록·`코드`·**굵게** 정도만 서식), 알림 = 가운데 작은 줄.
 
+import { fmtSize } from '../format';
+
 const MAX_ROWS = 200; // 오래된 것부터 지워 DOM 을 가볍게
 const STICK_PX = 80; // 이만큼 이내로 바닥에 붙어 있으면 새 글에 따라 내려감
 
@@ -63,6 +65,8 @@ export interface Chat {
   toBottom(): void;
 }
 
+const label = (f: ChatFile) => `📎 ${f.filename}${f.size == null ? '' : ` (${fmtSize(f.size)})`}`;
+
 function renderFiles(files: ChatFile[]): HTMLElement {
   const box = document.createElement('div');
   box.className = 'files';
@@ -75,8 +79,12 @@ function renderFiles(files: ChatFile[]): HTMLElement {
       const img = document.createElement('img');
       img.src = f.url;
       img.alt = f.filename;
+      img.loading = 'lazy';
+      // 드라이브에서 지우거나 옮긴 파일
+      img.onerror = () => a.replaceChildren(label(f));
       a.append(img);
-    } else a.textContent = `📎 ${f.filename}`;
+    } else a.append(label(f));
+    a.title = f.filename;
     box.append(a);
   }
   return box;
@@ -106,6 +114,7 @@ export function createChat(list: HTMLElement): Chat {
       } else if (who === 'me') {
         row.className = 'msg me';
         row.textContent = text;
+        if (files?.length) row.append(renderFiles(files));
         lastAgent = null;
       } else {
         row.className = `note ${who}`;

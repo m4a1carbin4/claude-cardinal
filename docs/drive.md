@@ -9,6 +9,7 @@
 ```
 $CARDINAL_HOME/drive          (CARDINAL_DRIVE 로 바꿈, 기본 ~/.cardinal/drive)
 ├ shared/                     다 같이 쓰는 곳
+├ stage-uploads/              스테이지에서 주고받은 파일 (in·out/<채널>/<날짜>/, CARDINAL_STAGE_UPLOADS). stage.md
 └ sessions/<세션 이름>/        세션마다 하나
     └ attachments/            사람이 요청에 붙인 파일
 ```

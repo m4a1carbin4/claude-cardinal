@@ -1,9 +1,10 @@
 // 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)마다 채널 하나 (claude → 아로나, agy → 프라나, codex → 코덱스).
 // 슬랙·디스코드처럼 라우트로 이어진 세션과 메시지만 주고받음 (/ws/stage, docs/stage.md)
-import { ApiError, api, authUrl, currentToken, storedToken, wsUrl } from '../api';
+import { ApiError, api, authUrl, currentToken, storedToken, wsUrl, type StageUpload } from '../api';
 import { BackgroundLayer, CharacterStage, SpineRenderer, unlockAudio, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
 import { appChannel, onAppChannel, takeUrlChannel } from './app';
+import { mountAttach } from './attach';
 import { mountConsole } from './console';
 import { createChat, type Chat, type ChatFile, type Row } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
@@ -385,6 +386,7 @@ function awaitReply(on: boolean) {
   if (on) awaiting = window.setTimeout(() => setReplying(false), REPLY_WAIT_MS);
 }
 
+const withAuth = (files: ChatFile[]) => files.map((f) => ({ ...f, url: authUrl(f.url) }));
 const shownText = (text: string) => text.replace(/\[emo:\d{1,2}\]\s*/g, '').trim();
 
 /** 메시지 한 줄 그리기. 지난 기록과 실시간이 같이 씀 */
@@ -392,12 +394,12 @@ function draw(a: AdminAgent, m: StageMessage) {
   seen.add(m.id);
   const { chat } = views[a];
   if (m.from === 'user') {
-    const row = chat.add('me', m.text);
+    const row = chat.add('me', m.text, undefined, withAuth(m.files));
     eventRows.set(m.id, { row, status: m.delivery?.status });
     if (m.delivery?.status === 'failed') showDelivery(row, m.delivery);
     return;
   }
-  const files = m.files.map((f) => ({ ...f, url: authUrl(f.url) }));
+  const files = withAuth(m.files);
   const text = shownText(m.text);
   if (text || files.length) chat.add('admin', text, PROFILES[a].character.name, files);
 }
@@ -430,6 +432,7 @@ function onStageMessage(a: AdminAgent, m: StageMessage, clientId?: string) {
 
 function onHello(m: any) {
   admins = m.admins ?? {};
+  if (m.upload) attach.setLimits(m.upload);
   // 다시 붙었을 때도 서버 기록으로 새로 그림 (끊긴 사이 온 말까지. 소리로는 안 읽음)
   seen = new Set();
   sentRows.clear();
@@ -527,16 +530,36 @@ function sendWs(payload: Record<string, unknown>): boolean {
   return true;
 }
 
-// 보냈으면 true (입력창 비우기용)
-function sendText(text: string): boolean {
+const attach = mountAttach($('say-files'), $('say-attach'), $<HTMLInputElement>('say-file'), input);
+
+function post(channel: AdminAgent, text: string, files: StageUpload[] = []): boolean {
   const id = newId();
-  if (!sendWs({ type: 'send', text, id, client_id: id })) return false;
-  const { chat } = views[activeAgent];
-  sentRows.set(id, chat.add('me', text));
+  if (!sendWs({ type: 'send', channel, text, attachments: files.map((f) => f.path), id, client_id: id })) return false;
+  const { chat } = views[channel];
+  sentRows.set(id, chat.add('me', text, undefined, withAuth(files)));
   chat.toBottom();
-  awaitReply(true);
-  showEcho(text);
+  if (channel === activeAgent) awaitReply(true);
+  showEcho([text, files.length && `📎 ${files.length}개`].filter(Boolean).join(' '));
   return true;
+}
+
+/** 글이나 음성으로 한 말. 붙여 둔 파일이 있으면 같이 감. 보냈으면 true (입력창 비우기용) */
+function sendText(text: string): boolean {
+  if (!attach.ready) return post(activeAgent, text);
+  if (ws?.readyState !== WebSocket.OPEN) {
+    note('서버에 안 붙어 있어요');
+    return false;
+  }
+  void sendWithFiles(activeAgent, text);
+  return true;
+}
+
+async function sendWithFiles(channel: AdminAgent, text: string) {
+  const up = await attach.upload(channel).catch(() => null); // 이유는 칩 아래에 나옴
+  if (up && post(channel, text, up.files)) return up.done();
+  // 못 보냄: 파일은 입력창에 남아 있으니 한 말도 되돌려 놓음
+  input.value = [text, input.value.trim()].filter(Boolean).join('\n');
+  fitInput();
 }
 
 function openChannel(a: AdminAgent) {
@@ -576,7 +599,7 @@ adminReviveBtn.addEventListener('click', () => {
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (text && sendText(text)) {
+  if ((text || attach.ready) && sendText(text)) {
     input.value = '';
     fitInput();
   }

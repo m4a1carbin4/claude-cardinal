@@ -74,6 +74,12 @@ STAGE_HINT = ("스테이지 답: 말풍선·음성으로 나가니 짧게 말하
               "문단 앞 [emo:NN] 은 표정 (00 미소 03 기쁨 02 놀람 04 당황 06 울먹 22 결의)")
 
 
+def _sent_files(files: list[OutboundFile]) -> list[dict]:
+    """보낸 첨부의 기록. 어댑터가 드라이브에 저장했으면 그 경로까지 (보낸 뒤에 부를 것)"""
+    return [{"filename": f.filename, "size": len(f.data), "content_type": f.content_type,
+             **({"drive_path": f.drive_path} if f.drive_path else {})} for f in files]
+
+
 def _safe_name(name: str) -> str:
     return re.sub(r"[^\w.\-]+", "_", name).strip("._") or "file"
 
@@ -102,7 +108,9 @@ def format_delivery(ev: dict, route: dict, body: str, cli_path: Path) -> str:
         lines.append(f"첨부 {len(atts)}개:")
         for a in atts:
             info = ", ".join(x for x in (a.get("content_type"), f"{(a.get('size') or 0) // 1024}KB") if x)
-            lines.append(f"- {clean(a.get('local_path') or a.get('url'))} ({info})" + (f" 저장 실패: {a['error']}" if a.get("error") else ""))
+            lines.append(f"- {clean(a.get('local_path') or a.get('url'))} ({info})"
+                         + (f" · 드라이브 {clean(a['drive_path'])}" if a.get("drive_path") else "")
+                         + (f" 저장 실패: {a['error']}" if a.get("error") else ""))
     hist = int(route.get("history") or 0)
     if hist:
         # 에이전트가 필요할 때 한 번에 여러 개를 직접 불러오게 (자동으로 붙이지는 않음 → 입력이 안 부풀음)
@@ -130,10 +138,16 @@ def _clip_item(i: dict) -> dict:
     return {**i, "text": _clip(i.get("text"))}
 
 
+def _history_files_of(row: dict) -> dict:
+    """답장·먼저 보낸 글에 붙였던 파일"""
+    files = [{k: f[k] for k in ("filename", "size", "drive_path") if f.get(k) is not None} for f in row.get("files") or []]
+    return {"files": files} if files else {}
+
+
 def _history_item(e: dict) -> dict:
     if e.get("kind") == "post":  # 세션이 router_send 로 먼저 보낸 글
         return {"id": f"post_{e['id']}", "at": e["created_at"], "author": e["session_name"], "text": _clip(e["text"]),
-                "sent_by": "router_send"}
+                "sent_by": "router_send", **_history_files_of(e)}
     item = {"id": e["id"], "at": e["received_at"], "author": clean(e.get("author")), "text": _clip(e.get("content"))}
     if e.get("source_ts"):
         item["ts"] = e["source_ts"]
@@ -142,11 +156,11 @@ def _history_item(e: dict) -> dict:
     atts = e.get("attachments") or []
     if atts:
         item["attachments"] = [
-            {k: clean(a.get(k)) if isinstance(a.get(k), str) else a.get(k) for k in ("filename", "size", "content_type", "local_path", "url", "error") if a.get(k) is not None}
+            {k: clean(a.get(k)) if isinstance(a.get(k), str) else a.get(k) for k in ("filename", "size", "content_type", "local_path", "drive_path", "url", "error") if a.get(k) is not None}
             for a in atts
         ]
     if e.get("replies"):
-        item["replies"] = [{"at": r["created_at"], "text": _clip(r["text"])} for r in e["replies"]]
+        item["replies"] = [{"at": r["created_at"], "text": _clip(r["text"]), **_history_files_of(r)} for r in e["replies"]]
     return item
 
 
@@ -179,6 +193,9 @@ class Router:
         folder = self.settings.inbox / event_id
         for a in msg.attachments:
             item = {"filename": a.filename, "size": a.size, "content_type": a.content_type, "url": a.url}
+            if a.local_path:
+                out.append({**item, "local_path": a.local_path, "drive_path": a.drive_path})
+                continue
             try:
                 if a.size and a.size > MAX_ATTACHMENT_BYTES:
                     raise ValueError(f"{MAX_ATTACHMENT_BYTES // 1024 // 1024}MB 초과")
@@ -214,7 +231,8 @@ class Router:
         self.db.add_channel_event(ev)
 
         matched = [(r, body) for r in self.db.active_routes() for ok, body in [match_route(r, msg)] if ok]
-        if matched and msg.attachments:
+        # 받을 세션이 없으면 내려받지 않음. 이미 저장된 것(stage)은 대화 기록에 보이게 적어 둠
+        if msg.attachments and (matched or all(a.local_path for a in msg.attachments)):
             ev["attachments"] = await self._save_attachments(ev["id"], msg)
             self.db.set_event_attachments(ev["id"], ev["attachments"])
 
@@ -323,7 +341,7 @@ class Router:
         adapter = self.adapters.get(route["platform"])
         rec = {"session_id": me["id"], "session_name": me["name"], "route_id": route["id"], "platform": route["platform"],
                "channel": route["channel"], "text": text, "thread_ts": thread_ts,
-               "files": [{"filename": f.filename, "size": len(f.data), "content_type": f.content_type} for f in files],
+               "files": [],
                "external_ids": [], "error": None}
         try:
             if adapter is None or not hasattr(adapter, "send_message"):
@@ -337,6 +355,7 @@ class Router:
             rec["status"] = "sent"
         except Exception as e:
             rec["status"], rec["error"] = "failed", str(e)
+        rec["files"] = _sent_files(files)
         saved = self.db.add_channel_post(rec)
         await self.publish({"type": "post_saved", "post": saved})
         if rec["status"] != "sent":
@@ -426,7 +445,7 @@ class Router:
             "session_id": sess["id"] if sess else None,
             "source": source,
             "text": text,
-            "files": [{"filename": f.filename, "size": len(f.data), "content_type": f.content_type} for f in files],
+            "files": [],
             "external_ids": [],
             "error": None,
         }
@@ -438,6 +457,7 @@ class Router:
         except Exception as e:
             rec["status"] = "failed"
             rec["error"] = str(e)
+        rec["files"] = _sent_files(files)
         saved = self.db.add_reply(rec)
         await self.publish({"type": "reply_saved", "reply": saved})
         if rec["status"] != "sent":

@@ -29,6 +29,8 @@ class Settings:
     admin_backend: str  # 관리자 세션 백엔드 (CARDINAL_ADMIN_BACKEND, 기본 tmux = claude+agy+codex 다중화, sdk = 기존 단일 SDK)
     ide_host: str | None  # 웹 UI 의 'VS Code 로 열기'가 SSH 원격으로 열 때 대상 (CARDINAL_IDE_HOST, 예 user@my-mac). None = 이 기기에서 열기
     stage_assets: Path  # 스테이지 페이지(/) 캐릭터·배경 파일 (CARDINAL_STAGE_ASSETS). 저장소엔 안 넣음
+    stage_uploads: str  # 스테이지 채널로 주고받은 파일을 두는 드라이브 폴더 (CARDINAL_STAGE_UPLOADS). 아래 in/·out/<채널>/<날짜>/
+    stage_max_file: int  # 스테이지에서 사람이 붙이는 파일 하나 한도 (바이트, CARDINAL_STAGE_MAX_FILE_MB)
     # 스테이지 음성 (ZONOS3-Mini, docs/stage.md "목소리")
     stage_tts_url: str  # 호스트 엔진 zonos3-server 주소 (CARDINAL_STAGE_TTS_URL, 기본 http://127.0.0.1:1919, 빈 값 = 끔)
     stage_tts_cmd: str | None  # 있으면 카디널이 이 명령으로 zonos3-server 를 띄우고 끔 (CARDINAL_STAGE_TTS_CMD)
@@ -43,7 +45,7 @@ class Settings:
 
     @property
     def stage_files(self) -> Path:
-        """세션이 스테이지로 보낸 첨부 (channel/stage_adapter.py)"""
+        """예전에 세션이 스테이지로 보낸 첨부. 읽기만 하고 새로 쓰지 않음 (지금은 stage_uploads)"""
         return self.home / "outbox" / "stage"
 
     @property
@@ -96,6 +98,8 @@ def load() -> Settings:
         admin_backend=_admin_backend(os.environ.get("CARDINAL_ADMIN_BACKEND", "tmux")),
         ide_host=_ide_host(os.environ.get("CARDINAL_IDE_HOST", "")),
         stage_assets=Path(os.environ.get("CARDINAL_STAGE_ASSETS", home / "stage-assets")).expanduser(),
+        stage_uploads=os.environ.get("CARDINAL_STAGE_UPLOADS", "").strip() or "/stage-uploads",
+        stage_max_file=int(os.environ.get("CARDINAL_STAGE_MAX_FILE_MB", "10")) * 1024 * 1024,
         stage_tts_url=os.environ.get("CARDINAL_STAGE_TTS_URL", "http://127.0.0.1:1919").strip().rstrip("/"),
         stage_tts_cmd=os.environ.get("CARDINAL_STAGE_TTS_CMD") or None,
         stage_tts_cwd=Path(os.environ["CARDINAL_STAGE_TTS_CWD"]).expanduser() if os.environ.get("CARDINAL_STAGE_TTS_CWD") else None,

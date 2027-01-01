@@ -188,11 +188,15 @@ body.drive-open #stage {
   color: #3b5bab;
   word-break: break-all;
 }
+/* 썸네일 크기를 정해 둬서 늦게 불러와도 대화가 안 밀림. 누르면 원본 */
 .msg .files img {
   display: block;
+  width: 176px;
   max-width: 100%;
-  max-height: 220px;
+  height: 132px;
+  object-fit: contain;
   border-radius: 8px;
+  background: #eef0f6;
 }
 .msg.admin {
   align-self: flex-start;
@@ -330,10 +334,89 @@ body.drive-open .st-say {
   line-height: 1.5;
 }
 
+/* 붙인 파일 칩 (attach.ts) */
+.st-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 132px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 12px;
+}
+.st-files[hidden] {
+  display: none;
+}
+.st-files li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 3px 4px 3px 6px;
+  border: 1px solid #dde2ef;
+  border-radius: 10px;
+  background: #f4f6fb;
+}
+.st-files li.wide {
+  flex-basis: 100%;
+  max-width: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+}
+.st-files .err {
+  color: #b3261e;
+}
+.st-files img {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.st-files .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-files small {
+  flex: none;
+  color: #6a7590;
+}
+.st-files li button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #6a7590;
+  cursor: pointer;
+}
+.st-files progress {
+  width: 100%;
+}
+body.dropping .st-say {
+  outline: 2px dashed #2f5fd0;
+  outline-offset: 2px;
+}
+
 .st-say-bar {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.st-attach {
+  flex: none;
+  width: 36px;
+  height: 32px;
+  border: 1px solid #dde2ef;
+  border-radius: 999px;
+  background: #f4f6fb;
+  font: inherit;
+  cursor: pointer;
 }
 .st-say-bar .st-send,
 .st-stop,

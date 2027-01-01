@@ -29,7 +29,7 @@ from . import terminal
 from .admin import AdminManager
 from .channel.base import InboundAttachment, InboundMessage, OutboundFile
 from .channel.local_adapter import LocalAdapter
-from .channel.stage_adapter import STAGE_CHANNELS, StageAdapter, check_route as check_stage_route
+from .channel.stage_adapter import MAX_FILES as STAGE_MAX_FILES, STAGE_CHANNELS, StageAdapter, check_route as check_stage_route
 from .cli import Cli, CliError
 from .config import REPO_ROOT, Settings, load
 from .db import DB
@@ -273,7 +273,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = DB(settings.db_path)
     cli = Cli(settings)
     events_hub, channel_hub, stage_hub = Hub(), Hub(), Hub()
-    stage = StageAdapter(db, settings.stage_files, stage_hub.publish)
     # 만들고 참조를 안 들고 있으면 태스크가 끝나기 전에 GC 로 사라질 수 있음
     bg_tasks: set[asyncio.Task] = set()
 
@@ -300,6 +299,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 웹드라이브. 파일이 바뀌면 웹 UI 가 그 폴더를 다시 읽게 알림
     drive = Drive(settings.drive, settings.drive_max_upload, drive_changed)
+    stage = StageAdapter(db, settings.stage_files, drive, settings.stage_uploads, settings.stage_max_file, stage_hub.publish)
 
     def ensure_drive_dirs() -> None:
         # 모든 세션은 자기 드라이브 폴더가 있음 (CLI 로 직접 만든 세션도 수집되면 여기서 생김)
@@ -1007,6 +1007,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         admin = admin_status()
         return {"type": "hello", "channels": stage.channels(), "history": stage.history(),
                 "active": (admin or {}).get("active") or STAGE_CHANNELS[0],
+                "upload": {"max_files": STAGE_MAX_FILES, "max_bytes": stage.max_file_bytes},
                 "admins": {a: admin_mgr.session_name(a) for a in STAGE_CHANNELS} if admin_mgr.enabled else {}}
 
     async def stage_revive(agent: str) -> None:
@@ -1031,11 +1032,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/stage/files/{mid}/{index}", dependencies=api)
     async def stage_file(mid: str, index: int, download: bool = False):
-        """세션이 스테이지로 보낸 첨부"""
+        """세션이 스테이지로 보낸 첨부 (드라이브에 두기 전의 기록)"""
         f = stage.file_path(mid, index)
         if not f:
             raise HTTPException(404, "not found")
-        name = f.name.split("_", 1)[1]
+        return chat_file(f, f.name.split("_", 1)[1], download)
+
+    @app.get("/api/stage/drive/{path:path}", dependencies=api)
+    async def stage_drive_file(path: str, download: bool = False):
+        """채팅에 붙은 드라이브 파일"""
+        f = drive_call(drive.file, "/" + path)
+        return chat_file(f, f.name, download)
+
+    @app.post("/api/stage/uploads", status_code=201, dependencies=api)
+    async def stage_upload(channel: str = Form(...), files: list[UploadFile] = File(...)):
+        """말에 붙일 파일을 드라이브의 받은 파일 폴더에 저장. 돌려받은 path 를 /ws/stage send 의 attachments 로"""
+        try:
+            return await stage.save_inbound(channel, [(f.filename or "file", f.read) for f in files])
+        except DriveError as e:
+            raise HTTPException(413 if "너무 큼" in str(e) else 400, str(e))
+        except OSError as e:
+            raise HTTPException(400, f"저장 실패: {e}")
+
+    def chat_file(f: Path, name: str, download: bool) -> FileResponse:
         kind = mimetypes.guess_type(name)[0] or ""
         # html·svg 를 바로 열면 이 페이지 권한으로 스크립트가 돌 수 있음 → 그림·소리·영상·PDF 만 바로 보기
         inline = not download and kind != "image/svg+xml" and (kind.startswith(("image/", "audio/", "video/")) or kind == "application/pdf")
@@ -1046,7 +1065,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """스테이지 채널에 붙기.
         받음: {"type":"hello","channels","history","active","admins"}, {"type":"channels"},
               {"type":"message","channel","message"}, {"type":"delivery"}, {"type":"drive","path"}, {"type":"result","id","ok"}
-        보냄: {"type":"send","channel","text","client_id","id"}, {"type":"select","channel"}, {"type":"revive","channel"}"""
+        보냄: {"type":"send","channel","text","attachments":[<드라이브 경로>],"client_id","id"}, {"type":"select","channel"}, {"type":"revive","channel"}"""
         if not await ws_auth(ws):
             return
         tasks: set[asyncio.Task] = set()
@@ -1059,11 +1078,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise ValueError(f"모르는 스테이지 채널: {channel or '(없음)'}")
                 if kind == "send":
                     text = str(cmd.get("text") or "").strip()
-                    if not text:
+                    files = stage.inbound_attachments(channel, cmd.get("attachments") or [])
+                    if not text and not files:
                         raise ValueError("보낼 내용이 비어 있음")
                     admin_mgr.select(channel)
                     ev = await router.handle(InboundMessage(
-                        platform="stage", content=text, channel_id=channel, channel_name=channel, author="사용자",
+                        platform="stage", content=text, channel_id=channel, channel_name=channel, author="사용자", attachments=files,
                         message_id=f"web:{str(cmd.get('client_id') or '')[:64]}"))
                     out["data"] = {"event_id": ev["id"], "matched": ev["matched"]}
                 elif kind == "select":

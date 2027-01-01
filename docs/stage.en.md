@@ -50,7 +50,36 @@ Stage is one platform on the router (`platform: stage`, `channel/stage_adapter.p
 5. `event_history` returns past conversation per channel: what you said, replies, and messages the session sent first. Channels never mix
 6. Reply → lines: code blocks become "(see the chat tab for code)", tables and rules are dropped, markdown symbols are stripped, one chunk per paragraph (split at sentence ends past 160 chars). `[emo:NN]` sets the expression from that paragraph on
 
-Messages that arrive while the page is closed stay in the record and appear next time (not spoken). Image attachments show inline, others as links; they are stored in `~/.cardinal/outbox/stage/`.
+Messages that arrive while the page is closed stay in the record and appear next time (not spoken). For attachments see [Files](#sending-and-receiving-files).
+
+### Sending and receiving files
+
+Every file sent either way stays in a fixed web drive folder, visible in the drive panel, the console and the sessions' `drive_*` tools.
+
+```
+/stage-uploads/                       change with CARDINAL_STAGE_UPLOADS (a drive path)
+  in/<channel>/<YYYY-MM-DD>/<name>      person → session
+  out/<channel>/<YYYY-MM-DD>/<name>     session → person
+```
+
+Dates use the server's clock. A name clash gets a number (`a (1).png`), and any path in the name is stripped. Nothing is deleted automatically.
+
+**Sending (person → session)**: 📎 in the input box, drag and drop (anywhere outside the drive panel), or paste. Attached files appear as chips above the text; `✕` removes one. They upload when you send, and also go along with something you say by voice. A file without text is fine. If sending fails, the files and the text stay in the input box.
+
+- 10 files at a time, 10 MB each (`CARDINAL_STAGE_MAX_FILE_MB`). Put larger files in the drive panel and tell the session the path
+- The page first stores them with `POST /api/stage/uploads` (`channel`, `files[]`), then puts the returned `path`s in `attachments` of the `/ws/stage` `send`. Only files in that channel's `in/` folder are accepted
+- The session's event has the same attachment line as Slack plus the drive path (the drive is already on this computer, so nothing is downloaded):
+
+```
+첨부 1개:
+- /home/me/.cardinal/drive/stage-uploads/in/claude/2027-01-01/screen.png (image/png, 120KB) · 드라이브 /stage-uploads/in/claude/2027-01-01/screen.png
+```
+
+**Receiving (session → person)**: files sent with `files` on `reply` or `router_send` (the tools' limit: 10 files, 10 MB each). In the chat, images are thumbnails and the rest `📎 name (size)`; click to open. Files that could run scripts, such as HTML and SVG, only download.
+
+- Links are `/api/stage/drive/<drive path>`. A file deleted or moved in the drive leaves just its name
+- Attachments sent before this stay in `~/.cardinal/outbox/stage/` and still open at `/api/stage/files/<message>/<index>`
+- `event_history` lists them too: what the person attached under `attachments`, what the session sent under `files` (with `drive_path`)
 
 **Routes**: when an admin session starts, the server adds a default route for its own channel (all messages, `history` 100, `history_source` db, `allow_send`). Change it like any other route, in the web UI or with `route_list` / `route_add` / `route_delete`.
 
@@ -172,8 +201,10 @@ Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay 
 
 ### Channel tests
 
-- `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), the import, path guards
+- `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), files both ways, the import, path guards
 - `cd web && pnpm build && pnpm test:stage-console`: on the same server, checks that the connection, microphone and recogniser survive opening and closing the console, plus Back and the key bar above a phone keyboard (speech models, synthesis and the terminal are mocked; the keyboard is simulated by shrinking the viewport)
+- `cd web && pnpm build && pnpm test:stage-files`: drive panel uploads and folders, attachments both ways (pick, drop, paste, failure), a phone screen
+- `cd web && pnpm build && pnpm test:stage-routes`: `/`, `/console`, `/stage` and old bookmarks, on both the Cardinal server and vite preview (launch.sh)
 - `cd web && pnpm build && pnpm test:stage-channel`: starts a real server on a temporary home and random port (`server/tests/stage_server.py`, fake sessions) and checks the round trip, speech, the drive panel and screen widths in a browser. `PYTHON` (default `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS` (screenshot folder)
 
 ## Voice (TTS)
@@ -276,16 +307,16 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 
 | File | |
 | --- | --- |
-| `web/index.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
+| `web/index.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `attach.ts` input attachments, `files.ts` drop and paste, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/` | `route.ts` opens and closes microphones and picks media or call output, `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |
 | `web/vite.config.ts` | `index.html` (Stage) and `console.html` (console) build inputs, `/stage` → `/` (with launch.sh vite serves the pages), dev server `/stage-assets` proxy |
 | `server/cardinal_server/channel/stage_adapter.py` | the stage channel adapter: sending, attachments, connection state, history for the page |
 | `server/cardinal_server/stage.py` | default routes, importing old history |
-| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/files/…`, `/api/stage/admin/revive`, `/`, `/console`, `/stage` (redirect), `/stage-assets/…` |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/uploads`, `/api/stage/drive/…`, `/api/stage/files/…` (old attachments), `/api/stage/admin/revive`, `/`, `/console`, `/stage` (redirect), `/stage-assets/…` |
 | `server/cardinal_server/sdk.py`, `src/session.ts` | stage rules and expression list in the admin prompt |
-| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS` |
+| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_UPLOADS`, `CARDINAL_STAGE_MAX_FILE_MB` |
 
 ## Tested
 

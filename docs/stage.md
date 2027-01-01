@@ -52,7 +52,36 @@ ln -s ~/BA-REA/public/game-assets ~/.cardinal/stage-assets
 5. 지난 대화는 `event_history` 로 채널별로 봄: 받은 말, 답장, 먼저 보낸 말. 다른 채널 대화는 안 섞임
 6. 답 → 대사: 코드 블록은 "(코드는 대화 탭에서)"로 바꾸고, 표·가로줄은 빼고, 마크다운 기호를 지우고, 문단마다 한 덩어리(160자 넘으면 문장 끝에서 자름). `[emo:NN]`은 그 문단부터 표정 번호
 
-페이지가 닫혀 있을 때 온 글은 기록에 남아 다음에 열 때 나옴 (소리로는 안 읽음). 첨부는 그림이면 바로, 나머지는 링크로 나오고 `~/.cardinal/outbox/stage/` 에 둠.
+페이지가 닫혀 있을 때 온 글은 기록에 남아 다음에 열 때 나옴 (소리로는 안 읽음). 첨부는 아래 [파일 주고받기](#파일-주고받기).
+
+### 파일 주고받기
+
+주고받은 파일은 모두 웹드라이브의 정해진 폴더에 남는다. 드라이브 패널·콘솔·세션의 `drive_*` 도구에서 그대로 보임.
+
+```
+/stage-uploads/                       CARDINAL_STAGE_UPLOADS 로 바꿈 (드라이브 경로)
+  in/<채널>/<YYYY-MM-DD>/<이름>         사람 → 세션
+  out/<채널>/<YYYY-MM-DD>/<이름>        세션 → 사람
+```
+
+날짜는 서버 컴퓨터 시각. 같은 이름이 있으면 `a (1).png` 처럼 번호를 붙이고, 이름에 섞인 경로는 떼어 냄. 저절로 지워지지는 않음.
+
+**보내기 (사람 → 세션)**: 입력창의 📎, 끌어다 놓기(드라이브 패널 밖 어디든), 붙여 넣기. 붙인 파일은 입력창 위에 칩으로 보이고 `✕` 로 뺌. 보낼 때 올라가고, 음성으로 말해도 붙여 둔 파일이 같이 감. 글 없이 파일만도 됨. 실패하면 파일과 글이 입력창에 그대로 남음.
+
+- 한 번에 10개, 하나당 10MB(`CARDINAL_STAGE_MAX_FILE_MB`). 더 큰 파일은 드라이브 패널에 올리고 경로를 말하면 됨
+- 페이지는 `POST /api/stage/uploads`(`channel`, `files[]`)로 먼저 저장하고, 돌려받은 `path` 를 `/ws/stage` `send` 의 `attachments` 에 넣음. 그 채널의 `in/` 폴더에 있는 파일만 받음
+- 세션이 받는 이벤트에는 슬랙 첨부와 같은 줄에 드라이브 경로가 더 붙음 (드라이브는 이미 이 컴퓨터에 있어서 따로 내려받지 않음):
+
+```
+첨부 1개:
+- /home/me/.cardinal/drive/stage-uploads/in/claude/2027-01-01/화면.png (image/png, 120KB) · 드라이브 /stage-uploads/in/claude/2027-01-01/화면.png
+```
+
+**받기 (세션 → 사람)**: `reply`·`router_send` 의 `files` 로 보낸 파일(최대 10개·각 10MB, 도구의 한도). 대화에 그림은 썸네일, 나머지는 `📎 이름 (크기)` 로 나오고 누르면 열림. HTML·SVG 처럼 스크립트가 돌 수 있는 파일은 열지 않고 받기만 함.
+
+- 링크는 `/api/stage/drive/<드라이브 경로>`. 드라이브에서 지우거나 옮긴 파일은 이름만 남음
+- 드라이브에 두기 전에 보낸 첨부는 `~/.cardinal/outbox/stage/` 에 그대로 있고 `/api/stage/files/<메시지>/<번호>` 로 계속 열림
+- `event_history` 에도 나옴: 사람이 붙인 것은 `attachments`, 세션이 보낸 것은 `files` (`drive_path` 포함)
 
 **라우트**: 관리자 세션이 뜰 때 서버가 자기 채널에 기본 라우트를 붙임 (모든 메시지, `history` 100, `history_source` db, `allow_send`). 다른 채널과 똑같이 웹 UI 나 `route_list` / `route_add` / `route_delete` 로 바꿈.
 
@@ -175,8 +204,10 @@ Nemotron 과 비교 (2026-12-28, i5-13600KF, 헤드리스 Chromium, 둘 다 CPU 
 
 ### 채널 테스트
 
-- `cd server && uv run python -m unittest discover -s tests`: 라우트 매칭, 이벤트·답장·먼저 보내기·이전 대화(MCP 도구까지), 기록 옮기기, 경로 방어
+- `cd server && uv run python -m unittest discover -s tests`: 라우트 매칭, 이벤트·답장·먼저 보내기·이전 대화(MCP 도구까지), 파일 주고받기, 기록 옮기기, 경로 방어
 - `cd web && pnpm build && pnpm test:stage-console`: 같은 서버로 콘솔 오버레이를 여닫는 동안 연결·마이크·인식 워커가 이어지는지, 뒤로 가기, 폰 키보드 위 키바를 검사 (음성 모델·합성·터미널은 모의, 키보드는 창 줄이기로 흉내)
+- `cd web && pnpm build && pnpm test:stage-files`: 드라이브 패널 올리기·새 폴더, 첨부 보내기·받기(고르기·끌어다 놓기·붙여 넣기·실패), 폰 화면
+- `cd web && pnpm build && pnpm test:stage-routes`: `/`·`/console`·`/stage` 와 옛 북마크를 카디널 서버와 vite preview(launch.sh) 양쪽에서
 - `cd web && pnpm build && pnpm test:stage-channel`: 임시 홈·임의 포트에 진짜 서버를 띄우고(`server/tests/stage_server.py`, 세션은 가짜) 브라우저로 왕복·음성·드라이브 패널·화면 폭을 검사. `PYTHON`(기본 `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS`(스크린샷 폴더)
 
 ## 목소리 (TTS)
@@ -377,7 +408,7 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 
 | 파일 | |
 | --- | --- |
-| `web/index.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `console.ts` 콘솔 오버레이 (콘솔 쪽은 `web/src/embed.ts`), `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
+| `web/index.html`, `web/src/stage-page/` | 페이지 (`main.ts` 연결·입력·채널·캐릭터 전환, `chat.ts` 대화 목록, `drive.tsx` 드라이브 패널, `attach.ts` 입력창 첨부, `files.ts` 끌어다 놓기·붙여 넣기, `console.ts` 콘솔 오버레이 (콘솔 쪽은 `web/src/embed.ts`), `notify.ts` 안 보는 사이 알림, `mic.tsx`·`voice.tsx` 음성 입력, `lines.ts` 답 → 대사, `arona.ts`·`prana.ts` 캐릭터 설정, `stage.css`) |
 | `web/src/stage-page/wake.ts` | 호출어: 이름으로 시작하는지 (자모로 풀어 비슷한 것까지) |
 | `web/src/stage-page/tts/` | 목소리: `backend.ts` 엔진 둘(기기·호스트)·스트리밍 생성·wav/npy/slerp, `player.ts` 빈틈 없는 PCM 재생(입 모양), `manager.ts` 엔진 고르기·대사 생성 큐·끊기, `voices.ts` 목소리 저장소·엔진별 화자 필드, `panel.tsx` 패널 줄, `designer.tsx` 목소리 디자인 창 |
 | `server/cardinal_server/stage_tts.py` | 호스트 TTS 프록시(스트리밍 그대로), zonos3-server 띄우기·끄기, 목소리 저장소 |
@@ -386,9 +417,9 @@ ln -s hf/web ~/.cardinal/stage-tts/models
 | `web/vite.config.ts` | `index.html`(스테이지)·`console.html`(콘솔) 빌드 입력, `/stage` → `/` (launch.sh 는 vite 가 페이지를 줌), 개발 서버 `/stage-assets`·`/stage-tts` 프록시 |
 | `server/cardinal_server/channel/stage_adapter.py` | 스테이지 채널 어댑터: 보내기, 첨부, 연결 상태, 화면에 줄 기록 |
 | `server/cardinal_server/stage.py` | 기본 라우트, 예전 기록 옮기기 |
-| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/files/…`, `/api/stage/admin/revive`, `/`, `/console`, `/stage`(넘기기), `/stage-assets/…`, `/stage-tts/{engine,models}/…`, `/api/stage/tts/…`, `/api/stage/voices…` |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/uploads`, `/api/stage/drive/…`, `/api/stage/files/…`(옛 첨부), `/api/stage/admin/revive`, `/`, `/console`, `/stage`(넘기기), `/stage-assets/…`, `/stage-tts/{engine,models}/…`, `/api/stage/tts/…`, `/api/stage/voices…` |
 | `server/cardinal_server/sdk.py`, `src/session.ts` | 관리자 프롬프트의 스테이지 규칙·표정 목록 |
-| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_TTS_*` |
+| `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS`, `CARDINAL_STAGE_UPLOADS`, `CARDINAL_STAGE_MAX_FILE_MB`, `CARDINAL_STAGE_TTS_*` |
 
 ## 확인한 것
 

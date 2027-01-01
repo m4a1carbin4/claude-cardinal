@@ -77,6 +77,7 @@ SLACK_BOT_TOKEN=xoxb-… SLACK_APP_TOKEN=xapp-… uv run cardinal-server   # 슬
 | `CARDINAL_TOKEN` | 없음 | 있으면 HTTP/WS 전부 `?token=` 또는 `Authorization: Bearer` |
 | `CARDINAL_CLI` | `<repo>/bin/cardinal` | |
 | `CARDINAL_IDE_HOST` | 없음 | 웹 UI "VS Code 로 열기"가 SSH 원격으로 열 대상 (`user@host` 또는 `~/.ssh/config` 별칭). `/api/health`의 `ide_host`로 내려감. 이상한 글자가 있으면 무시 |
+| `CARDINAL_STAGE_UPLOADS` / `CARDINAL_STAGE_MAX_FILE_MB` | `/stage-uploads` / `10` | 스테이지에서 주고받은 파일을 두는 드라이브 폴더, 사람이 붙이는 파일 하나 한도. [스테이지](stage.md#파일-주고받기) |
 | `DISCORD_TOKEN` | 없음 | 없으면 디스코드 끄고 local 채널만. 잘못된 토큰이면 에러 로그(`디스코드 연결 실패 …`)를 남기고 디스코드만 꺼짐. `GET /api/health`로 확인 |
 | `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | 없음 | 둘 다 있으면 슬랙 채널 (Socket Mode). 틀리면 슬랙만 꺼짐. [슬랙 채널](slack.md) |
 
@@ -502,7 +503,7 @@ local 채널 테스트 때 DB에 남은 그대로. 이벤트 `evt_71363e3e` (첨
 
 ### channel_events / deliveries / replies
 
-- `channel_events`: `(id evt_…, platform, channel_id, channel_name, guild, message_id, author, content, attachments JSON, received_at)`. `attachments` 원소: `{filename, size, content_type, url, local_path | error}`.
+- `channel_events`: `(id evt_…, platform, channel_id, channel_name, guild, message_id, author, content, attachments JSON, received_at)`. `attachments` 원소: `{filename, size, content_type, url, local_path | error}` (스테이지는 `drive_path` 도).
 - `deliveries`: `(event_id, session_id, route_id, status pending|sent|failed, error, delivered_at)`. `delivered_at`은 마지막으로 상태가 바뀐 시각.
 - `replies`: `(event_id, session_id, source tool|auto, text, files JSON, status, error, external_ids JSON, created_at)`.
 

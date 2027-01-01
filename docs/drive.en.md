@@ -9,6 +9,7 @@ A **file space shared by humans (web UI) and sessions (models)**. For handing re
 ```
 $CARDINAL_HOME/drive          (CARDINAL_DRIVE 로 바꿈, 기본 ~/.cardinal/drive)
 ├ shared/                     다 같이 쓰는 곳
+├ stage-uploads/              files sent over the Stage (in, out/<channel>/<date>/, CARDINAL_STAGE_UPLOADS). See stage.en.md
 └ sessions/<세션 이름>/        세션마다 하나
     └ attachments/            사람이 요청에 붙인 파일
 ```
