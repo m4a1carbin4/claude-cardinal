@@ -83,6 +83,13 @@ The old stage worked by watching the admin sessions' transcripts and screens. As
 - 1100 px and up: both panels start open with the character between them. 700–1100 px: only the chat starts open, and opening one collapses the other (there is no room for the character otherwise). 700 px or less: both start collapsed; opened, a panel covers the screen but leaves the input box
 - Path checks are the web drive API's own (`..` and links pointing outside are refused). See [web drive](drive.en.md)
 
+**Cardinal console overlay**: `<session> 열기` at the top of the chat panel covers the Stage with the Cardinal console (`/`). The page never navigates, so the `/ws/stage` connection, speech, microphone and recogniser workers carry on (it keeps listening and speaking while the console is open).
+
+- Close with the top-right `✕`, Back (the Android app too) or `스테이지` in the console's status menu. `Ctrl`/`⌘`/`Shift`/middle click still open a new tab or window
+- The console loads once, on first open, as an `iframe` of `/?embed=1#s=<session>`; closing only hides it. The terminal you were viewing stays connected while hidden. Opening it from another channel changes just the hash
+- Reloading while it is open reopens it. If you changed the server token in the console, closing it reloads the Stage once
+- The covered console cannot open a Stage tile (a nested Stage would mean a second connection and microphone)
+
 Also:
 
 - 🎤 voice input: see [Voice input](#voice-input) below
@@ -156,6 +163,7 @@ Run `pnpm test` in `web` for endpoint, capture, resampling, chunking and replay 
 ### Channel tests
 
 - `cd server && uv run python -m unittest discover -s tests`: route matching, events, replies, speaking first and history (through the MCP tools), the import, path guards
+- `cd web && pnpm build && pnpm test:stage-console`: on the same server, checks that the connection, microphone and recogniser survive opening and closing the console, plus Back and the key bar above a phone keyboard (speech models, synthesis and the terminal are mocked; the keyboard is simulated by shrinking the viewport)
 - `cd web && pnpm build && pnpm test:stage-channel`: starts a real server on a temporary home and random port (`server/tests/stage_server.py`, fake sessions) and checks the round trip, speech, the drive panel and screen widths in a browser. `PYTHON` (default `server/.venv/bin/python`), `CHROMIUM_PATH`, `SHOTS` (screenshot folder)
 
 ## Voice (TTS)
@@ -180,7 +188,31 @@ While a microphone is open, mobile browsers play sound as a **call**, so a car o
 
 Media first (`web/src/asr/route.ts`) stops the track and suspends the capture AudioContext, waits 0.5 s (in parallel with synthesis), sets `navigator.audioSession.type = 'playback'` (Safari 16.4+ only, absent in Chrome), then plays through a **separate** AudioContext (`latencyHint: 'playback'`) after 0.3 s of leading silence, so a waking Bluetooth link does not clip the first syllable. After the reply it suspends that context and reopens the microphone, retrying up to 4 times, or when the page is visible again. A denied permission is not asked again. The separate context matters because Android Chrome fixes call or media usage when it creates an output stream and reuses a closed stream with the same settings for 5 s.
 
+In the Android app, the app connects the car or headset for calls before the microphone opens and releases it after the last one closes. The button shows `블루투스 연결 중…` meanwhile ([mobile/README.md](../mobile/README.md)).
+
 Limits: a web page cannot choose A2DP or HFP directly. **While listening** the phone is still in call mode, so music from other apps may stop or sound muffled. Switching time depends on the car and phone, and words spoken before the button returns to `🎧 듣는 중` are lost. Not yet verified on a real phone or Bluetooth device.
+
+### Send cue
+
+A short two-note chime (0.24 s) plays **the moment voice input is sent**, so you know without looking. It is synthesized with Web Audio and follows `소리 크기`. Turn it off with `말이 전송되면 확인음` in the `🔊` row (on by default, `cue` in `cardinal.stage.output`).
+
+| Situation | Sound |
+| --- | --- |
+| Final transcript sent to the server (any mode, any engine) | Two rising notes |
+| Button or push-to-talk: too short, nothing recognised | One low note |
+| Recognition error, server disconnected, microphone lost while listening | One low note |
+| Hands-free: empty result, noise phrase, name not called | None (coughs and noise would keep triggering it) |
+| Cancelled by you, button mode without auto-send, typed messages | None |
+
+A later `전달 실패` (delivery to the session failed) is not signalled by sound.
+
+**Not recognising itself** (`stage-page/cue.ts`): gate capture → sound → device latency (0.1–0.5 s) plus a 240 ms echo tail → resume. That is about 0.6 s, and words spoken in it are lost. The microphone stays open; the AudioWorklet just drops frames. If you are already speaking again when the result arrives, the cue waits for that utterance to end. Pressing 🎤 during the cue cuts it and listens at once.
+
+**Which output** (`cueOutput` in `route.ts`): whatever route is already open, never a switch.
+
+- Microphone open (hands-free, push-to-talk): the capture output, so call quality over Bluetooth. Media would require closing the microphone, losing nearly a second of listening and adding another call↔media switch before the reply
+- Microphone closed (button mode): the reply's route. With media first that is the playback-only context with 0.3 s of leading silence
+- During a reply: that reply's output. A cue still sounding when a reply starts or ends is dropped. Replies keep their own leading silence, so their first syllable is unaffected
 
 ## Expressions
 
@@ -219,6 +251,12 @@ In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (o
 - `web/public/sw.js`: a service worker for installability. It caches only the hashed `/assets/*` and icons; pages, API, websockets and `/stage-assets` always go to the network (so server state and tokens are never stale). Rebuilt code gets new hashes and is fetched fresh
 - It does not work offline (it needs the server); the worker only makes it installable
 
+## Android app
+
+[`mobile/`](../mobile/README.md) (Korean). Loads this same page, but keeps listening and speaking with the screen off while voice is in use. Browsers and the PWA may stop when the screen turns off. The page only tells the app whether the mic, a pending reply or playback is active, and which channel is on screen (`stage-page/app.ts`).
+
+Replies and `router_send` messages also arrive as heads-up notifications while the app is closed. A service in the app connects to the same `/ws/stage` as this page; Google push is not used. Tapping one opens that channel, as `/stage?channel=<channel>` does. [mobile/README.md](../mobile/README.md) lists when they do not arrive (for example after a force stop).
+
 ## Echo of what you sent
 
 What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in a small box above the input box, on the right (while the chat panel is collapsed), so you can see that speech was transcribed correctly.
@@ -227,7 +265,7 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 
 | File | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
+| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/` | `route.ts` opens and closes microphones and picks media or call output, `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |
@@ -250,6 +288,7 @@ As a channel (isolated server + headless Chromium with fake sessions, so **a rea
 
 From earlier versions (voice is unchanged, so these still apply):
 
+- Send cue: headless Chromium with all output looped back into the fake microphone confirmed that it plays after sending and is not recognised (without the gate it is sent as another message). Deferral while speaking, overlap with replies, the low note, the switch and media output in button mode were also checked. Voice detection and recognition were simulated. **Loudness and latency on a real phone and Bluetooth need a listen.**
 - Audio output: headless Chromium with a fake microphone and `audioSession` checked the media-first order, no reopening between lines, stop, retry, denied permission, push-to-talk and the previous mode. **Whether the sound really moves to A2DP needs a phone.**
 - Headless Chromium with a simulated microphone preserved a roughly 0.95 s pause inside one Korean sentence and split two separate utterances. Playback ignored speech and noise. Local stop, delayed paragraphs, replay, mic resumption, push-to-talk and button mode were also exercised. Actual phones and noisy rooms still need hardware testing.
 - Wake word: fed no-name sentence → name alone → no-name request → the first was dropped ("이름을 안 불러서 안 보냄"), the name alone made Arona answer "네, 선생님! 말씀하세요.", the following "지금 몇 시인지 알려줘" was sent without the name and the reply came out as bubbles. 8 s after the reply ended it went back to `💤 대기`. Name matching checked separately on 13 sentences ("아론아 …", "아로나야 …", "헤이 아로나, …", "아 로나 …" accepted; "아니야 …", "아라 …", "Corona …" rejected)

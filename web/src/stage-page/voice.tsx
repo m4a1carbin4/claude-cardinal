@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   type AsrSettings,
   type AsrStatus,
@@ -17,9 +17,11 @@ import { type UtterancePayload, VoiceListener, listenSupported } from '../asr/li
 import { type LiveModel } from '../asr/live.worker';
 import { LiveInput, type LiveStatus, streamFor } from '../asr/live';
 import { modelOf } from '../asr/models';
-import { beginPlayback, endPlayback, playingMedia } from '../asr/route';
+import { beginPlayback, callConnecting, endPlayback, playingMedia, subscribeCall } from '../asr/route';
 import { audioContext } from '../stage/agent/audio';
 import { AsrOptions } from '../components/MicInput';
+import { appVoice } from './app';
+import { Cues } from './cue';
 import { stripWake } from './wake';
 
 // 스테이지 음성 입력. 글자로 바꾸는 건 대화 탭과 같은 기기 내 최종 전사 엔진 (설정 공유), 받는 방식만 셋:
@@ -101,6 +103,7 @@ function wakeFor(ms: number) {
 export function setReplying(on: boolean) {
   const was = wakeState.replying;
   wakeState.replying = on;
+  appVoice('reply', on);
   if (was && !on && playback.paused) playback.follow = true;
   else if (was && !on) wakeFor(wakeState.followMs);
   else notifyWake();
@@ -114,6 +117,7 @@ export function setPlayback(playing: boolean) {
   if (playing && !playback.paused) {
     beginPlayback();
     playback.paused = true;
+    appVoice('playback', true);
     playback.follow ||= isAwake();
     playback.subs.forEach((f) => f(true));
   } else if (!playing && playback.paused) {
@@ -123,6 +127,7 @@ export function setPlayback(playing: boolean) {
       if (playback.follow) wakeFor(wakeState.followMs);
       playback.follow = false;
       playback.subs.forEach((f) => f(false));
+      appVoice('playback', false);
     }, 240);
   }
 }
@@ -133,7 +138,7 @@ export function StageVoice({
   onText,
   onWake,
 }: {
-  onText: (text: string, send: boolean) => void;
+  onText: (text: string, send: boolean) => boolean;
   onWake?: () => void;
 }) {
   const [asrSettings, setAsrSettings] = useState<AsrSettings>(() => loadAsrSettings('nemotron'));
@@ -149,6 +154,7 @@ export function StageVoice({
   const [pending, setPending] = useState(0); // 글자로 바꾸는 중인 마디 수
   const [awake, setAwake] = useState(isAwake); // 호출어 없이 받는 중
   const [opening, setOpening] = useState(false);
+  const connecting = useSyncExternalStore(subscribeCall, callConnecting);
   const [partial, setPartial] = useState('');
   const [aux, setAux] = useState<Partial<Record<LiveModel, LiveStatus>>>({});
   const auxWorker = useRef<LiveInput | undefined>(undefined);
@@ -159,6 +165,11 @@ export function StageVoice({
   const rec = useRef<Recording | null>(null);
   const listener = useRef<VoiceListener | null>(null);
   const held = useRef(false);
+  const cues = useRef<Cues>(undefined);
+  cues.current ??= new Cues({
+    busy: () => (listener.current ? listener.current.busy : !!controller.current),
+    gate: (on) => listener.current?.gate(on),
+  }, audioContext);
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // 콜백 안에서 최신 값 쓰기용
@@ -204,10 +215,13 @@ export function StageVoice({
   const level = (v: number) => btn.current?.style.setProperty('--lv', v.toFixed(3));
 
   // 한 마디를 글자로 → onText. send=false 면 입력창에 붙임. vad: 계속 듣기에서 온 마디 (소음 문장 거르기, 호출어)
+  // 전송되면 확인음. 못 보냈을 때의 낮은 음은 직접 눌러 말한 때와 오류에만 (계속 듣기는 기침·소음도 마디가 되어 자꾸 울림)
   const run = useCallback(async (payload: UtterancePayload, send: boolean, vad?: { awake: boolean }) => {
+    const missed = () => { if (send && !vad) cues.current!.play('failed'); };
     if (payload.samples < 16_000 * 0.3) {
       payload.stream?.reset();
       setNote('너무 짧음');
+      missed();
       return;
     }
     const secs = payload.samples / 16_000; // transcribe/finish 가 버퍼를 워커로 넘겨서 먼저 잼
@@ -222,6 +236,7 @@ export function StageVoice({
       let text = heard;
       if (!text || (vad && isPhantom(text))) {
         setNote(text ? '소음 문구 제외' : '인식된 말 없음');
+        missed();
         return;
       }
       const { wake, wakeWord } = live.current.vs;
@@ -242,10 +257,13 @@ export function StageVoice({
         if (rest !== null) text = rest;
       }
       setNote(`${secs.toFixed(1)}초 → ${(ms / 1000).toFixed(1)}초에 인식`);
-      live.current.onText(text, send);
+      const sent = live.current.onText(text, send);
+      if (send) cues.current!.play(sent ? 'sent' : 'failed');
       if (vad && wake) wakeFor(wakeState.followMs); // 답이 오기 전까지 이어서 말해도 받게
     } catch (e) {
-      if (id === generation.current) setNote(`인식 실패: ${(e as Error).message}`);
+      if (id !== generation.current) return;
+      setNote(`인식 실패: ${(e as Error).message}`);
+      if (send) cues.current!.play('failed');
     } finally {
       if (id === generation.current) setPending((n) => n - 1);
     }
@@ -289,6 +307,7 @@ export function StageVoice({
     listener.current = null;
     rec.current?.cancel();
     rec.current = null;
+    appVoice('mic', false);
     held.current = false;
     level(0);
     setOpening(false);
@@ -297,6 +316,7 @@ export function StageVoice({
     setListening(false);
     setSpeaking(false);
     setRecording(false);
+    cues.current!.flush();
   }, [scheduleUnload]);
 
   // 사용자가 껐거나 모드를 바꾸면 워커에 남은 확정 전사도 전송하지 않는다.
@@ -324,7 +344,9 @@ export function StageVoice({
         const audio = await r.stop();
         if (id === generation.current) await run({ audio, samples: audio.length }, send);
       } catch (e) {
-        if (id === generation.current) setNote('녹음 실패 · ' + (e as Error).message);
+        if (id !== generation.current) return;
+        setNote('녹음 실패 · ' + (e as Error).message);
+        if (send) cues.current!.play('failed');
       }
       return;
     }
@@ -336,11 +358,13 @@ export function StageVoice({
     if (ptt) idle.current = setTimeout(releaseMic, PTT_IDLE_CLOSE_MS);
     else releaseMic();
     void run(payload, send);
+    cues.current!.flush();
   }, [releaseMic, run]);
 
   useEffect(() => {
     const sync = (paused: boolean) => {
       setPaused(paused);
+      cues.current!.cancel(); // 출력을 재우고 켜는 때라 남은 소리가 나중에 울리지 않게
       const manual = live.current.vs.mode !== 'vad';
       if (paused && manual && controller.current && (!listener.current || listener.current.recording)) {
         // 재생(다시 듣기 포함)이 사용자의 전송 동작이 되지 않도록 겹친 수동 녹음은 초안에만 남긴다.
@@ -359,6 +383,7 @@ export function StageVoice({
     const { vs: config, asrSettings: settings } = live.current;
     const automatic = config.mode === 'vad';
     if (playback.paused && !automatic) return;
+    cues.current!.cancel(); // 확인음보다 지금 할 말이 먼저
     clearTimeout(idle.current);
     setNote('');
     setSeconds(0);
@@ -382,6 +407,10 @@ export function StageVoice({
             },
             onMic: (open) => {
               setOpening(!open);
+              if (open) {
+                appVoice('mic', true);
+                cues.current!.flush();
+              }
               // 마이크를 다시 여는 데 걸린 시간만큼 이름 없이 받는 시간이 줄지 않게
               if (open && isAwake() && !wakeState.replying) wakeFor(wakeState.followMs);
             },
@@ -390,6 +419,7 @@ export function StageVoice({
               setSpeaking(on);
               setPartial('');
               if (on) setNote('');
+              else cues.current!.flush();
             },
             onPartial: (text) => {
               if (signal.aborted || playback.paused) return;
@@ -401,6 +431,7 @@ export function StageVoice({
             onError: (message) => {
               cancel();
               setNote('음성 입력 중단 · ' + message);
+              cues.current!.play('failed');
             },
           }, {
             signal, ctx: audioContext(),
@@ -421,6 +452,7 @@ export function StageVoice({
           l.setPaused(playback.paused, playingMedia());
         }
       }
+      appVoice('mic', true);
       preloadAsr(settings.model, settings.language, settings.cpuOnly);
       if (automatic) return;
       setOpening(false);
@@ -507,7 +539,7 @@ export function StageVoice({
   const preparing = extras.find((s) => s.progress < 100 && !s.error);
   const unavailable = extras.filter((s) => s.error).map((s) => MODEL_NAME[s.model]);
   const loading = asr.loading?.model === asrSettings.model ? asr.loading : undefined;
-  const label = paused && listening ? '⏸ 듣기 대기' : opening ? '준비 중…' :
+  const label = paused && listening ? '⏸ 듣기 대기' : opening ? (connecting ? '블루투스 연결 중…' : '준비 중…') :
     vs.mode === 'click'
       ? recording
         ? `■ ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`

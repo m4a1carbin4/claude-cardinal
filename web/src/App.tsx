@@ -7,6 +7,7 @@ import { DrivePanel } from './components/DrivePanel';
 import { SessionList } from './components/SessionList';
 import { SessionView } from './components/SessionView';
 import { TileArea } from './components/TileArea';
+import { closeOverlay, embedded } from './embed';
 import { DRIVE_EVENT, useInterval, useJsonSocket, useMediaQuery, usePersistedBool } from './hooks';
 import { useTiles } from './layout';
 import { useMobileEnv, useVisualViewportSync } from './mobile';
@@ -57,6 +58,7 @@ export default function App() {
   const [tileMode, setTileMode] = usePersistedBool('cardinal.tile', false);
   const tiles = useTiles(readSel());
   const tiled = tileMode && !mobile;
+  const openTile = tiles.open;
   // 타일 모드를 켤 때 지금 고른 세션을 포커스 칸에 띄움
   // biome-ignore lint: 켤 때 한 번만
   useEffect(() => {
@@ -89,10 +91,11 @@ export default function App() {
       const h = fromHash();
       setView(h.view);
       if (h.session) setSelected(h.session);
+      if (h.session && tiled) openTile(h.session);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  }, [tiled]);
   useInterval(() => api.health().then(setHealth, handleErr), 10_000);
 
   // 서버가 세션 목록이 바뀔 때마다 푸시. 삭제된 것까지 보려면 REST 로 한 번 더
@@ -136,7 +139,7 @@ export default function App() {
 
   return (
     <div className={`app${mobileEnv.active ? ' mobile-env' : ''}`}>
-      <header className="topbar">
+      <header className={`topbar${embedded ? ' embedded' : ''}`}>
         <div className="brand">
           <img src="/banner.png" alt="" />
           <span>Cardinal</span>
@@ -170,9 +173,11 @@ export default function App() {
                 >
                   격자 정리
                 </button>
-                <button className="ghost small" onClick={() => tiles.openStage()} title="스테이지(캐릭터 + 관리자 대화)를 칸으로 열기">
-                  🎭 스테이지 칸
-                </button>
+                {!embedded && (
+                  <button className="ghost small" onClick={() => tiles.openStage()} title="스테이지(캐릭터 + 관리자 대화)를 칸으로 열기">
+                    🎭 스테이지 칸
+                  </button>
+                )}
                 <button className="ghost small" onClick={() => tiles.reset()} title="칸을 하나로">
                   하나로
                 </button>
@@ -245,6 +250,12 @@ export default function App() {
                 target="_blank"
                 rel="noopener"
                 onClick={(e) => {
+                  // 스테이지 위에 덮인 콘솔이면 스테이지를 또 열지 않고 돌아감
+                  if (embedded) {
+                    e.preventDefault();
+                    closeOverlay();
+                    return;
+                  }
                   // 타일 화면이면 새 탭 대신 칸으로 (Ctrl/⌘/가운데 클릭은 그대로 새 탭)
                   if (tiled && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                     e.preventDefault();

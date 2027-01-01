@@ -129,6 +129,10 @@ function TtsPanel({ tts, onTest }: { tts: TtsManager; onTest: (text: string, aud
               ))}
             </select>
           </label>
+          <label className="check" title="음성 입력이 전송되면 띠롱, 눌러서 한 말을 못 알아들었거나 오류면 낮은 음 하나">
+            <input type="checkbox" checked={output.cue} onChange={(e) => updateOutput({ cue: e.target.checked })} />
+            말이 전송되면 확인음
+          </label>
           <button type="button" className="tts-design-btn" onClick={() => setDesigner(true)}>
             🎛 목소리 디자인…
           </button>

@@ -1,8 +1,10 @@
 // 스테이지 페이지: 캐릭터(BA-REA 스테이지 모듈)마다 채널 하나 (claude → 아로나, agy → 프라나, codex → 코덱스).
 // 슬랙·디스코드처럼 라우트로 이어진 세션과 메시지만 주고받음 (/ws/stage, docs/stage.md)
-import { ApiError, api, authUrl, currentToken, wsUrl } from '../api';
+import { ApiError, api, authUrl, currentToken, storedToken, wsUrl } from '../api';
 import { BackgroundLayer, CharacterStage, SpineRenderer, unlockAudio, type CharacterDef, type SpineModel } from '../stage';
 import { mountPanelToggle } from '../stage/panelToggle';
+import { appChannel, onAppChannel, takeUrlChannel } from './app';
+import { mountConsole } from './console';
 import { createChat, type Chat, type ChatFile, type Row } from './chat';
 import { aronaCharacter, aronaModel, BACKGROUND } from './arona';
 import { driveChanged, mountDrive } from './drive';
@@ -354,6 +356,7 @@ function renderChannels() {
 function selectChannel(a: AdminAgent) {
   activeAgent = a;
   unread.delete(a);
+  appChannel(a);
   switchCharacter(a);
   renderChannels();
   updatePlaybackButtons();
@@ -529,14 +532,35 @@ function sendText(text: string): boolean {
   return true;
 }
 
-for (const a of ADMIN_AGENTS) {
-  agentBtns[a].addEventListener('click', () => {
-    if (activeAgent === a) return;
-    awaitReply(false);
-    selectChannel(a);
-    if (ws?.readyState === WebSocket.OPEN) sendWs({ type: 'select' });
-  });
+function openChannel(a: AdminAgent) {
+  if (activeAgent === a) return;
+  awaitReply(false);
+  selectChannel(a);
+  if (ws?.readyState === WebSocket.OPEN) sendWs({ type: 'select' });
 }
+for (const a of ADMIN_AGENTS) agentBtns[a].addEventListener('click', () => openChannel(a));
+
+// 콘솔은 페이지를 옮기지 않고 위에 덮어 엶 (console.ts). 새 탭·새 창으로 여는 클릭은 링크 그대로
+const consoleOverlay = mountConsole($('console'), () => {
+  // 콘솔에서 토큰을 넣거나 바꿨으면 이 페이지의 연결·쿠키도 새 토큰으로 다시 시작해야 함
+  const stored = storedToken();
+  if (stored && stored !== token) location.reload();
+});
+chatLink.addEventListener('click', (e) => {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  consoleOverlay.open(channels[activeAgent]?.sessions[0] ?? null);
+});
+
+// 앱의 답변 알림을 눌러 들어옴: 그 채널로 바꾸고, 온 글을 바로 읽게 대화 패널을 엶
+onAppChannel((a) => {
+  if (!isAdminAgent(a)) return;
+  consoleOverlay.close();
+  openChannel(a);
+  panelToggle.set(true);
+});
+const urlChannel = takeUrlChannel();
+if (isAdminAgent(urlChannel)) panelToggle.set(true);
 
 adminReviveBtn.addEventListener('click', () => {
   if (sendWs({ type: 'revive' })) note(`${admins[activeAgent]} 세션 복구 요청…`);
@@ -552,13 +576,11 @@ form.addEventListener('submit', (e) => {
 });
 // 음성 입력: 바로 보내기(누르는 동안·계속 듣기는 늘, 버튼은 설정 따라)면 보내고, 아니면 입력창에 이어 붙임
 mountMic($('mic'), (text, send) => {
-  if (send) {
-    sendText(text);
-    return;
-  }
+  if (send) return sendText(text);
   input.value = input.value.trim() ? `${input.value.trimEnd()} ${text}` : text;
   fitInput();
   input.focus();
+  return false;
 }, () => {
   // 호출어: 이름만 불렀을 때 대답 (세션에는 안 보냄)
   const list = PROFILES[activeAgent].wakeReplies;
@@ -573,11 +595,11 @@ input.addEventListener('keydown', (e) => {
 });
 api.health().then(
   (h) => {
-    selectChannel(isAdminAgent(h.admin?.active) ? h.admin.active : 'claude');
+    selectChannel(isAdminAgent(urlChannel) ? urlChannel : isAdminAgent(h.admin?.active) ? h.admin.active : 'claude');
     connectStage();
   },
   (e) => {
-    selectChannel('claude');
+    selectChannel(isAdminAgent(urlChannel) ? urlChannel : 'claude');
     if (e instanceof ApiError && e.status === 401) setStatus('off', '토큰 필요 (메인 화면에서 입력)');
     else {
       setStatus('off', '서버에 못 붙음 · 다시 붙는 중');

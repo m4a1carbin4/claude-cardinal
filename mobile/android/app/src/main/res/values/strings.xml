@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cardinal Stage</string>
+    <string name="title_activity_main">Cardinal Stage</string>
+    <string name="change_server">서버 주소</string>
+    <string name="notify_settings">답변 알림</string>
+    <string name="sound_log">소리 진단</string>
+</resources>
