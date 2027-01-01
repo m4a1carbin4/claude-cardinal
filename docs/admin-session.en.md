@@ -34,7 +34,8 @@ The fixed working directory of the tmux admin sessions. They start here instead 
   - `registry.json` and `history.jsonl` are only created, empty, when missing. Existing ones are never written, even if they don't parse
 - **Readable dirs**: claude and agy get the drive, Cardinal data and the repo through `--add-dir`. For codex `--add-dir` means writable, so the repo is left out (it can read it anyway)
 - **Default working dir of workers**: when an admin omits `cwd` in `session_new` or `repo` in `session_new_worktree`, it's the Cardinal repo, not the admin folder
-- **Older sessions**: an admin session created in the repo keeps that directory when revived. The admin folder applies once a session is created anew, i.e. when its record (`sessions/<name>/`) is gone
+- **Characters**: names, speaking style and expression codes stay out of the shared rule files. Each session still gets its own through the system prompt (`MCP_ADMIN_PROMPT` in `src/session.ts`)
+- **Older sessions**: an admin session created in the repo keeps that directory when revived, so its conversation and the personality built up in it carry on. The admin folder applies once a session is created anew, i.e. when its record (`sessions/<name>/`) is gone
 - The SDK admin (`CARDINAL_ADMIN_BACKEND=sdk`) still runs in the repo
 
 ## How it starts
