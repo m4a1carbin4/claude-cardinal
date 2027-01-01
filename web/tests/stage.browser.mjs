@@ -1,4 +1,4 @@
-// 빌드한 /stage 를 격리해 재생·수음 경계를 검사한다. 실서버·캐릭터 리소스·마이크 없이 실행.
+// 빌드한 스테이지(/)를 격리해 재생·수음 경계를 검사한다. 실서버·캐릭터 리소스·마이크 없이 실행.
 // STAGE_ASR_E2E=1 일 때만 공개 음성과 실제 모델을 받는다. 엔진은 STAGE_ASR_MODEL (nemotron 기본, tinyasr).
 import assert from 'node:assert/strict';
 import { extname, resolve } from 'node:path';
@@ -48,7 +48,7 @@ async function openStage(t, { real, model, output, asr, fakeVad }) {
       external.push({ method: req.method(), path: url.pathname });
       return real && req.method() === 'GET' ? route.continue() : route.abort();
     }
-    if (path === '/stage') return route.fulfill({ path: resolve(dist, 'stage.html') });
+    if (path === '/') return route.fulfill({ path: resolve(dist, 'index.html') });
     if (path === '/api/health') return route.fulfill({ json: { admin: { name: 'test', active: 'codex' } } });
     if (path === '/api/stage/voices') return route.fulfill({ json: { voices: [], active: null } });
     if (path === '/api/stage/tts/status') return route.fulfill({ json: { host: { url: 'test', ok: true }, device: {} } });
@@ -150,7 +150,7 @@ async function openStage(t, { real, model, output, asr, fakeVad }) {
     };
   }, { real, sample, model, output, asr });
 
-  await page.goto(origin + '/stage');
+  await page.goto(origin + '/');
   await page.waitForFunction(() => window.emit && window.tts?.enabled && window.stage?.agent);
   return { page, errors, external, generated };
 }

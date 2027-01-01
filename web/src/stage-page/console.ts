@@ -1,9 +1,9 @@
-// 카디널 콘솔(/)을 스테이지 위에 전체 화면으로 덮어 보여 준다. 페이지를 옮기지 않으므로 /ws/stage·음성 재생·
+// 카디널 콘솔(/console)을 스테이지 위에 전체 화면으로 덮어 보여 준다. 페이지를 옮기지 않으므로 /ws/stage·음성 재생·
 // 음성 인식 워커·마이크가 그대로 이어진다. iframe 은 처음 열 때 한 번만 만들고, 닫으면 숨기기만 한다.
 import { OVERLAY_CLOSE } from '../embed';
 
 const KEYBOARD_MIN = 110; // 이만큼 넘게 줄면 화면 키보드로 봄 (mobile.ts 와 같은 값)
-const srcOf = (session: string | null) => `/?embed=1${session ? `#s=${encodeURIComponent(session)}` : ''}`;
+const srcOf = (session: string | null) => `/console?embed=1${session ? `#s=${encodeURIComponent(session)}` : ''}`;
 
 interface OverlayState {
   console?: { session: string | null };

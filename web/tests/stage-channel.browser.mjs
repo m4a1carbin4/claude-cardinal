@@ -1,4 +1,4 @@
-// 진짜 카디널 서버(임시 홈·임의 포트, 가짜 세션)에 /stage 를 붙여 채널 왕복·드라이브 패널·반응형을 검사한다.
+// 진짜 카디널 서버(임시 홈·임의 포트, 가짜 세션)에 스테이지(/)를 붙여 채널 왕복·드라이브 패널·반응형을 검사한다.
 // PYTHON: cardinal_server 의존성이 있는 파이썬 (기본 ../server/.venv/bin/python). SHOTS: 스크린샷 폴더
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -57,7 +57,7 @@ test('Stage works as a routed channel with a drive panel', { timeout: 120_000 },
   const driveBtn = page.locator('.drive-toggle');
   const log = page.locator('.st-log:not([hidden])');
 
-  await page.goto(url + '/stage');
+  await page.goto(url + '/');
   await page.waitForFunction(() => window.tts?.enabled && window.stage?.agent);
   await page.getByText('연결됨', { exact: true }).waitFor();
   assert.match(await page.locator('#chat-link').textContent(), /e2e-claude/);

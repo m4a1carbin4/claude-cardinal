@@ -563,11 +563,14 @@ local 채널 테스트 때 DB에 남은 그대로. 이벤트 `evt_71363e3e` (첨
 | DELETE | `/api/routes/<id>` | DB |
 | POST | `/api/sessions/<이름>/interrupt`, `/restart` | SDK 세션 턴 중단 / 대화 이어서 다시 시작 (`{resume, sdk}`). [SDK 모드](sdk-mode.md) |
 | GET/POST | `/api/sessions/<이름>/pending[/<id>]`, `/mcp[/<서버>]`, `/model`, `/permission-mode`, `/context`, `/turns` | SDK 세션: 답 기다리는 질문·권한, MCP 상태, 모델·권한 모드, 컨텍스트 사용량, 턴 기록. [SDK 모드](sdk-mode.md) |
-| GET | `/api/bus?limit=&session=&thread=` | 세션끼리 주고받는 기본 채널(세션 채널) 메시지 + 전달 결과. 웹 UI `/#bus` |
+| GET | `/api/bus?limit=&session=&thread=` | 세션끼리 주고받는 기본 채널(세션 채널) 메시지 + 전달 결과. 웹 UI `/console#bus` |
 | GET | `/api/channel/posts?limit=` | 세션이 `router_send` 로 채널에 직접 보낸 기록 ([카디널 MCP](mcp.md#채널로-직접-보내기-router_send)) |
 | GET | `/api/events/<id>/history?session=&n=&scope=` | 그 이벤트보다 먼저 온 채널 대화 n개 (라우트 `history` 상한, 슬랙은 직접 조회 + 첨부 내려받기). [카디널 MCP](mcp.md#채널-이벤트-이력-event_history) |
 | WS | `/ws/sdk/<이름>` | SDK 세션 실시간 대화 (명령도 받음) |
-| GET | `/stage`, `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | 스테이지 페이지와 목소리·TTS. [스테이지](stage.md) |
+| GET | `/` | 메인 화면 = 스테이지 페이지. [스테이지](stage.md) |
+| GET | `/console` | 세션 콘솔 페이지. [웹 UI](web-ui.md) |
+| GET | `/stage` | 옛 스테이지 주소. 쿼리를 그대로 들고 `/` 로 넘김 (307) |
+| GET | `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | 스테이지 상태·첨부, 캐릭터 리소스, 목소리·TTS. [스테이지](stage.md) |
 | GET | `/api/health` | `{ok, channels: {local, discord, slack: off/connecting/ready/failed: …}, sessions, sdk, admin, ide_host}` |
 | GET | `/api/events?limit=` | DB 채널 이벤트 + 전달 + 답장 |
 | POST | `/api/channel/inbound` | 흐름 C (local) |

@@ -3,7 +3,7 @@
 <base>-claude, <base>-agy, <base>-codex tmux 마스터 세션을 같은 작업 폴더(REPO_ROOT)와 같은 공유 드라이브 폴더
 (/sessions/<base>)로 띄우고 /mcp/admin 권한을 줌 (CARDINAL_ADMIN_BACKEND=tmux, 기본값).
 
-스테이지(/stage)와는 채널 라우트로만 이어짐: 뜰 때 자기 채널(stage #claude 등)에 기본 라우트를 붙이고 (stage.py),
+스테이지와는 채널 라우트로만 이어짐: 뜰 때 자기 채널(stage #claude 등)에 기본 라우트를 붙이고 (stage.py),
 말을 주고받는 건 다른 채널과 똑같이 라우터가 함. 턴·도구 상태를 엿보거나 다른 관리자로 자동 승계하지 않음.
 """
 

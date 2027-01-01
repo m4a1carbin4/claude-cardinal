@@ -1,21 +1,21 @@
-# Web UI
+# Web UI (session console, `/console`)
 
 [한국어](web-ui.md) · Related: [server](server.en.md), [how the web terminal works](web-terminal.en.md), [SDK mode](sdk-mode.en.md)
 
-A browser front end for Cardinal: `web/` (Vite + React + TypeScript). It uses only the Cardinal server's REST/WebSocket API, and **every option the server offers is available on screen** (see the mapping table).
+The console for working with Cardinal sessions directly in a browser. The main page `/` is the [Stage](stage.en.md); open the console at `/console`, or over the Stage. Both live in `web/` (Vite + React + TypeScript). It uses only the Cardinal server's REST/WebSocket API, and **every option the server offers is available on screen** (see the mapping table).
 
 ## Running
 
 ```sh
 cd web
 pnpm install
-pnpm build      # → web/dist, served by the Cardinal server at / (no server restart needed)
+pnpm build      # → web/dist, served by the Cardinal server at / (Stage) and /console (no server restart needed)
 pnpm dev        # dev server http://localhost:5173; /api and /ws are proxied to the Cardinal server
 ```
 
 - The server defaults to `http://127.0.0.1:7878`. To point the dev server elsewhere: `CARDINAL_URL=http://… pnpm dev`.
 - To serve a build from another location, start the server with `CARDINAL_WEB_DIST=/path/dist`.
-- Opening `/` before building shows a page with build instructions.
+- Opening `/` or `/console` before building shows a page with build instructions.
 
 ## Server features ↔ UI
 
@@ -64,7 +64,7 @@ Turn on `⊞ 타일` (Tile) in the top bar to split the session view horizontall
 - Pane header: session picker (dropdown) · `⇥` add a pane to the right · `⤓` add a pane below · `✕` close the pane (the session itself stays). Up to 12 panes.
 - **Drag a session** from the left list onto a pane: dropping in the middle replaces that pane, dropping on an edge (left/right/top/bottom quarter) creates a new pane on that side. A session already open in another pane is moved, not duplicated.
 - Clicking a session in the list opens it in the **focused pane** (highlighted border). If it is already open, only focus moves there.
-- **Stage pane**: the pane picker's `🎭 스테이지` entry, the top `🎭 스테이지 칸` button (or clicking the `스테이지` chip in the status menu while tiled) puts the Stage page (character + chat) in one pane. It is `/stage?embed=1` in an `iframe`, so it behaves like a separately opened Stage tab (microphone and voice included). Only one Stage pane exists (an existing one just gets focus). Ctrl/⌘-click the chip to open a new tab instead.
+- **Stage pane**: the pane picker's `🎭 스테이지` entry, the top `🎭 스테이지 칸` button (or clicking the `스테이지` chip in the status menu while tiled) puts the Stage page (character + chat) in one pane. It is `/?embed=1` in an `iframe`, so it behaves like a separately opened Stage tab (microphone and voice included). Only one Stage pane exists (an existing one just gets focus). Ctrl/⌘-click the chip to open a new tab instead.
 - Drag the line between panes to resize. `격자 정리` (grid: first 4 alive sessions) · `하나로` (back to one pane).
 - Inside a pane the session view starts with its info and tab rows folded to give the body room (`▾/▸` unfolds; the tile fold state is remembered separately). Each pane has its own tabs (terminal, conversation, send, …).
 - The layout is saved in this browser only (`localStorage` `cardinal.tiles`). Code: `web/src/layout.ts` (tree/split/size model), `web/src/components/TileArea.tsx`.
@@ -151,7 +151,7 @@ The 🎤 button above the input box: click to record, click again to stop. The a
 
 ### Drive / attachments
 
-A file space shared by humans and sessions ([webdrive](drive.en.md)). The top "드라이브" (`/#drive`) shows the whole drive; the "드라이브" tab in session detail (tmux and SDK) starts in that session's folder (`/sessions/<name>`).
+A file space shared by humans and sessions ([webdrive](drive.en.md)). The top "드라이브" (`/console#drive`) shows the whole drive; the "드라이브" tab in session detail (tmux and SDK) starts in that session's folder (`/sessions/<name>`).
 
 - Upload (button·drag-and-drop, progress), new folder, new/edit text file (⌘/Ctrl+S), rename (starting with `/` moves), delete (asks once more), download, copy drive path·local path. Clicking a file name opens it in a new tab.
 - When a session runs `drive_upload`/`drive_write`, the folder being viewed refreshes right away via the `/ws/events` notification.
@@ -159,7 +159,7 @@ A file space shared by humans and sessions ([webdrive](drive.en.md)). The top "�
 
 ### Session channel (the default session-to-session channel)
 
-Top nav "세션 채널" (`/#bus`). Shows, live, the messages masters, workers and the admin send each other with `channel_post` ([MCP](mcp.en.md#session-channel-default-shared-channel)). Separate from the "채널" screen, which shows external (Discord/Slack) events.
+Top nav "세션 채널" (`/console#bus`). Shows, live, the messages masters, workers and the admin send each other with `channel_post` ([MCP](mcp.en.md#session-channel-default-shared-channel)). Separate from the "채널" screen, which shows external (Discord/Slack) events.
 
 - Per message: kind (지시 task / 결과 result / 알림 info), sender → recipients ("방송" for broadcasts), message ID, time, for replies `↩ <original ID> 에 대한 결과`, the text (collapsed over 400 chars, "더 보기"), and delivery per recipient (pending / sent / failed + reason).
 - Newest first. New messages and delivery results arrive over `/ws/channel`; if the connection drops and returns, the list is reloaded. The header shows the count and pending / failed totals.
@@ -179,7 +179,7 @@ If the server runs with `CARDINAL_TOKEN`, open the page once with `?token=…` (
 
 ### Choosing a screen by URL
 
-`/#s=<session name>` (session detail), `/#channel` (channel), `/#bus` (session channel), `/#drive` (drive). The current view is reflected in the hash, so reload and bookmarks keep it.
+`/console#s=<session name>` (session detail), `/console#channel` (channel), `/console#bus` (session channel), `/console#drive` (drive). The current view is reflected in the hash, so reload and bookmarks keep it. Bookmarks from when the console was at `/` (`/#s=…` etc.) are forwarded to `/console#…`.
 
 ## Files
 

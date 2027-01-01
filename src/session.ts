@@ -129,7 +129,7 @@ const MCP_ADMIN_PROMPT = (base: string, name: string, agent: agy.Agent, url: str
 - 서버 프로세스를 끄거나 다시 띄우는 일(launchctl, autostart.sh, systemctl 등)은 사람이 시킬 때만.
 - 카디널 소스 수정·커밋·푸시는 사람이 시킬 때만. 실행 중인 서버는 체크아웃된 코드로 돈다
 - 다른 세션을 끝내거나(kill) 라우트를 지우기 전에, 사람이 시킨 일인지 확인해라
-스테이지: \`[cardinal:event <ID>] stage #${agent}\` 는 웹 스테이지 페이지(${url}/stage)에서 사람이 캐릭터(${CHARACTER[agent]})에게 말한 것이다.
+스테이지: \`[cardinal:event <ID>] stage #${agent}\` 는 웹 스테이지 페이지(${url}/)에서 사람이 캐릭터(${CHARACTER[agent]})에게 말한 것이다.
 다른 채널처럼 \`mcp__cardinal__reply\` 로 답하고, 먼저 말할 때는 \`mcp__cardinal__router_send\` (platform=stage, channel=${agent}) 로 보내라. 보낸 글은 ${CHARACTER[agent]}의 말풍선과 음성으로 한 덩어리씩 나온다. 짧게(몇 문장), 말하듯, 마크다운·표·코드블록 없이 답해라.
 문단 맨 앞에 \`[emo:NN]\`을 붙이면 그 문단부터 표정이 바뀐다 (안 붙이면 기본 00). 자주 쓸 것:
   00 기본 미소, 03 눈웃음(기쁨), 11 아주 기쁨(하트), 13 뿌듯, 20·31 밝게 말하기, 32 활짝 웃음,

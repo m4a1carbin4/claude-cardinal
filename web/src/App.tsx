@@ -246,7 +246,7 @@ export default function App() {
             {health?.admin && (
               <a
                 className="chip"
-                href="/stage"
+                href="/"
                 target="_blank"
                 rel="noopener"
                 onClick={(e) => {

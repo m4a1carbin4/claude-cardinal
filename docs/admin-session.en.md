@@ -33,7 +33,7 @@ The section below describes the legacy single SDK admin. By default the server i
 | `session_kill` from another session | no (humans only, via web UI/API) | masters can |
 | Name | reserved. No other session can be created with it | |
 
-Talking through a character: [stage](stage.en.md) (`/stage`).
+Talking through a character: [stage](stage.en.md) (the main page `/`).
 
 The web UI shows an `admin` badge, `GET /api/health` has `admin: {name, state, alive}`, and session rows have `admin: true`.
 

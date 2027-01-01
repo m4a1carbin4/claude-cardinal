@@ -207,6 +207,13 @@ function setStatus(kind: 'ok' | 'off', text: string) {
   statusText.textContent = text;
 }
 
+/** 첫 화면인데 토큰이 없음: 입력은 콘솔이 받으므로 그 링크가 보이게. 콘솔을 닫으면 새 토큰으로 다시 시작함 */
+function needToken() {
+  setStatus('off', '토큰 필요');
+  chatLink.textContent = '콘솔에서 토큰 입력';
+  panelToggle.set(true);
+}
+
 // ---- 음성 (ZONOS3-Mini 스트리밍 TTS, docs/stage.md "목소리") ----
 const tts = new TtsManager();
 void tts.init();
@@ -348,8 +355,8 @@ function renderChannels() {
   const cur = channels[activeAgent];
   adminReviveBtn.hidden = !cur || cur.connected || !admins[activeAgent];
   const name = cur?.sessions[0];
-  chatLink.href = name ? `/#s=${encodeURIComponent(name)}` : '/';
-  chatLink.textContent = name ? `${name} 열기` : '카디널';
+  chatLink.href = name ? `/console#s=${encodeURIComponent(name)}` : '/console';
+  chatLink.textContent = name ? `${name} 열기` : '콘솔';
   if (cur) setStatus(cur.connected ? 'ok' : 'off', cur.connected ? '연결됨' : '연결된 세션 없음');
 }
 
@@ -499,8 +506,8 @@ function connectStage() {
     sock.onclose = (e) => {
       ws = null;
       awaitReply(false);
-      setStatus('off', e.code === 4401 ? '토큰 필요 (메인 화면에서 입력)' : '연결 끊김 · 다시 붙는 중');
-      if (e.code === 4401) return;
+      if (e.code === 4401) return needToken();
+      setStatus('off', '연결 끊김 · 다시 붙는 중');
       setTimeout(open, retry);
       retry = Math.min(retry * 2, 15000);
     };
@@ -600,7 +607,7 @@ api.health().then(
   },
   (e) => {
     selectChannel(isAdminAgent(urlChannel) ? urlChannel : 'claude');
-    if (e instanceof ApiError && e.status === 401) setStatus('off', '토큰 필요 (메인 화면에서 입력)');
+    if (e instanceof ApiError && e.status === 401) needToken();
     else {
       setStatus('off', '서버에 못 붙음 · 다시 붙는 중');
       connectStage();

@@ -96,7 +96,7 @@ async function open(t, options) {
     ws.send(Buffer.from('fake terminal\r\n$ '));
   });
 
-  await page.goto(url + '/stage');
+  await page.goto(url + '/');
   await page.waitForFunction(() => window.tts?.enabled && window.stage?.agent);
   await page.getByText('연결됨', { exact: true }).waitFor({ state: 'attached' });
   const overlay = page.locator('#console');
@@ -220,7 +220,7 @@ test('opening and closing the console keeps the stage, microphone and recogniser
   await link.getByText('e2e-worker 열기').click();
   await frame.locator('.sv-title').getByText('e2e-worker').waitFor();
   await until('worker terminal', () => terminals.at(-1) === 'e2e-worker');
-  assert.equal(await page.evaluate(() => document.querySelector('#console iframe').contentWindow.location.href), `${url}/?embed=1#s=e2e-worker`);
+  assert.equal(await page.evaluate(() => document.querySelector('#console iframe').contentWindow.location.href), `${url}/console?embed=1#s=e2e-worker`);
 
   // 닫은 뒤 친 글자는 숨은 터미널로 가지 않고, 스테이지 단축키는 그대로
   await frame.locator('.term').click();
@@ -238,7 +238,7 @@ test('opening and closing the console keeps the stage, microphone and recogniser
   assert.deepEqual(typed.filter((m) => m.t === 'i'), []);
 
   // Ctrl·Shift·가운데 클릭은 새 탭·새 창 (헤드리스 셸은 이렇게 연 탭의 주소를 알려 주지 않아 열렸는지만 봄)
-  assert.equal(await link.getAttribute('href'), '/#s=e2e-worker');
+  assert.equal(await link.getAttribute('href'), '/console#s=e2e-worker');
   for (const how of [{ modifiers: ['Control'] }, { modifiers: ['Shift'] }, { button: 'middle' }]) {
     const [tab] = await Promise.all([context.waitForEvent('page'), link.click(how)]);
     await tab.close();
@@ -247,7 +247,7 @@ test('opening and closing the console keeps the stage, microphone and recogniser
 
   const after = await probe();
   assert.deepEqual(after, before); // 같은 페이지·같은 워커·같은 마이크
-  assert.deepEqual(docs, ['/stage', '/']); // 스테이지도 콘솔도 한 번씩만 받음
+  assert.deepEqual(docs, ['/', '/console']); // 스테이지도 콘솔도 한 번씩만 받음
   assert.equal(stageSockets(), 1);
   assert.equal(sockets.filter((p) => p === '/ws/events').length, 1);
   assert.equal(await page.evaluate(() => history.length), length + 1); // 여닫아도 기록이 쌓이지 않음
@@ -259,7 +259,7 @@ test('opening and closing the console keeps the stage, microphone and recogniser
   await frame.locator('.sv-title').getByText('e2e-worker').waitFor();
   await page.goBack();
   await closed();
-  assert.equal(new URL(page.url()).pathname, '/stage');
+  assert.equal(new URL(page.url()).pathname, '/');
 
   // 콘솔에서 토큰을 바꿨을 때만, 닫으면 스테이지도 새 토큰으로 다시 시작
   await link.click();
@@ -358,7 +358,7 @@ test('phone: the console key bar and the stage input stay above the keyboard', {
   assert.ok(await page.locator('#drive-panel').isVisible() && await page.locator('#panel').isHidden());
   await chat.tap();
   assert.ok(await page.locator('#panel').isVisible() && await page.locator('#drive-panel').isHidden());
-  assert.deepEqual(docs, ['/stage', '/']);
+  assert.deepEqual(docs, ['/', '/console']);
   assert.equal(stageSockets(), 1);
   assert.deepEqual(errors, []);
 });

@@ -2,9 +2,16 @@
 
 [한국어](stage.md) · Related: [admin session](admin-session.en.md), [server channels and routes](server.en.md), [Cardinal MCP](mcp.en.md)
 
-The `/stage` page. A character and a background fill the screen, and what you type in the input box under the character reaches a session **as a routed event**, just like a Slack or Discord message. What the session sends with `reply` or `router_send` comes out as the character's speech bubbles and voice, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
+Cardinal's main page (`/`). A character and a background fill the screen, and what you type in the input box under the character reaches a session **as a routed event**, just like a Slack or Discord message. What the session sends with `reply` or `router_send` comes out as the character's speech bubbles and voice, with the expression changing per paragraph. The character module comes from BA-REA (Character Stage).
 
-The `스테이지` chip at the top of the main UI opens it in a new tab (shown only when there is an admin session).
+The [console](web-ui.en.md), where you work with sessions directly, is at `/console`; the link at the top of the chat panel opens it over the Stage (see "Cardinal console overlay" below). If a token is needed and missing, that link becomes `콘솔에서 토큰 입력` (enter the token in the console).
+
+| Address | |
+| --- | --- |
+| `/` | the Stage. `?channel=<channel>` opens that channel, `?embed=1` hides the console link |
+| `/console` | the console. `#s=<session>`, `#channel`, `#bus`, `#drive` pick the view |
+| `/stage` | the Stage's old address. Redirects to `/` with the query intact (for installed Android apps and bookmarks) |
+| `/#s=<session>` etc. | bookmarks from when the console was at `/`. The page forwards them to `/console#…` |
 
 ## Assets (not in the repo)
 
@@ -83,10 +90,10 @@ The old stage worked by watching the admin sessions' transcripts and screens. As
 - 1100 px and up: both panels start open with the character between them. 700–1100 px: only the chat starts open, and opening one collapses the other (there is no room for the character otherwise). 700 px or less: both start collapsed; opened, a panel covers the screen but leaves the input box
 - Path checks are the web drive API's own (`..` and links pointing outside are refused). See [web drive](drive.en.md)
 
-**Cardinal console overlay**: `<session> 열기` at the top of the chat panel covers the Stage with the Cardinal console (`/`). The page never navigates, so the `/ws/stage` connection, speech, microphone and recogniser workers carry on (it keeps listening and speaking while the console is open).
+**Cardinal console overlay**: `<session> 열기` at the top of the chat panel covers the Stage with the Cardinal console (`/console`). The page never navigates, so the `/ws/stage` connection, speech, microphone and recogniser workers carry on (it keeps listening and speaking while the console is open).
 
 - Close with the top-right `✕`, Back (the Android app too) or `스테이지` in the console's status menu. `Ctrl`/`⌘`/`Shift`/middle click still open a new tab or window
-- The console loads once, on first open, as an `iframe` of `/?embed=1#s=<session>`; closing only hides it. The terminal you were viewing stays connected while hidden. Opening it from another channel changes just the hash
+- The console loads once, on first open, as an `iframe` of `/console?embed=1#s=<session>`; closing only hides it. The terminal you were viewing stays connected while hidden. Opening it from another channel changes just the hash
 - Reloading while it is open reopens it. If you changed the server token in the console, closing it reloads the Stage once
 - The covered console cannot open a Stage tile (a nested Stage would mean a second connection and microphone)
 
@@ -102,7 +109,7 @@ Also:
 
 ## Voice input
 
-Open ⚙ on `/stage` and select a language and input mode. For Korean, use `Nemotron 3.5 Streaming 0.6B` (default single-pass streaming), `한국어`, `계속 듣기` (hands-free) and `말끝 자동 조절` (adaptive timing). For a small download or a slower device choose `TinyASR` (about 41 MB for Korean). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
+Open ⚙ on the Stage and select a language and input mode. For Korean, use `Nemotron 3.5 Streaming 0.6B` (default single-pass streaming), `한국어`, `계속 듣기` (hands-free) and `말끝 자동 조절` (adaptive timing). For a small download or a slower device choose `TinyASR` (about 41 MB for Korean). `미리 받기` preloads the selected models without opening the microphone. Recording requires HTTPS or localhost.
 
 | Mode | Capture | When the final transcript is ready |
 | --- | --- | --- |
@@ -240,14 +247,15 @@ Named by showing each one. The admin prompt has the same list.
 
 ## Embedding in the Cardinal tile view
 
-In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (or `🎭 스테이지` in a pane's dropdown) to show the Stage next to session panes. It embeds `/stage?embed=1` in an `iframe`, so it works the same; only the link back to Cardinal is hidden. See [Web UI](web-ui.en.md).
+In the console's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (or `🎭 스테이지` in a pane's dropdown) to show the Stage next to session panes. It embeds `/?embed=1` in an `iframe`, so it works the same; only the link to the console is hidden. See [Web UI](web-ui.en.md).
 
 ## Install as an app (PWA)
 
-`/stage` is a PWA (the main page `/` installs separately the same way: `web/public/cardinal.webmanifest`, same service worker): Android Chrome and others offer "Install app / Add to Home screen" (it then opens `/stage` without the address bar).
+The Stage is a PWA (the console `/console` installs separately the same way: `web/public/cardinal.webmanifest`, same service worker): Android Chrome and others offer "Install app / Add to Home screen" (it then opens the Stage without the address bar).
 
 - **Installs only over HTTPS or `localhost`** (browser rule). A plain-http address such as `http://wgnw.worker.ai:16050` works as a normal page only. To use it on a phone, serve it over HTTPS (e.g. Tailscale serve/funnel, Cloudflare Tunnel)
-- Metadata: `web/public/stage.webmanifest` (name, `start_url=/stage`, `scope=/stage` so it doesn't overlap the main app, `display=standalone`, theme colour, 192/512/maskable icons); the iOS `apple-touch-icon.png` and meta tags are in `stage.html`
+- Metadata: `web/public/stage.webmanifest` (name, `start_url=/`, `scope=/`, `display=standalone`, theme colour, 192/512/maskable icons); the iOS `apple-touch-icon.png` and meta tags are in `web/index.html`
+- Apps installed before the move: the `id`s are unchanged (`/stage`, and `/` for the console), so they stay the same apps. A previously installed console app (Cardinal) starts at `/`, so it shows the Stage first; open the console once in it and the browser picks up the new start address (`/console`)
 - `web/public/sw.js`: a service worker for installability. It caches only the hashed `/assets/*` and icons; pages, API, websockets and `/stage-assets` always go to the network (so server state and tokens are never stale). Rebuilt code gets new hashes and is fetched fresh
 - It does not work offline (it needs the server); the worker only makes it installable
 
@@ -255,7 +263,7 @@ In the Cardinal page's `⊞ 타일` (tile) view, pick `🎭 스테이지 칸` (o
 
 [`mobile/`](../mobile/README.md) (Korean). Loads this same page, but keeps listening and speaking with the screen off while voice is in use. Browsers and the PWA may stop when the screen turns off. The page only tells the app whether the mic, a pending reply or playback is active, and which channel is on screen (`stage-page/app.ts`).
 
-Replies and `router_send` messages also arrive as heads-up notifications while the app is closed. A service in the app connects to the same `/ws/stage` as this page; Google push is not used. Tapping one opens that channel, as `/stage?channel=<channel>` does. [mobile/README.md](../mobile/README.md) lists when they do not arrive (for example after a force stop).
+Replies and `router_send` messages also arrive as heads-up notifications while the app is closed. A service in the app connects to the same `/ws/stage` as this page; Google push is not used. Tapping one opens that channel, as `/?channel=<channel>` does (the app still opens `/stage?channel=…` and the server redirects it). [mobile/README.md](../mobile/README.md) lists when they do not arrive (for example after a force stop).
 
 ## Echo of what you sent
 
@@ -265,14 +273,14 @@ What you sent (typed or by voice) shows for a few seconds (4-15 s, by length) in
 
 | File | |
 | --- | --- |
-| `web/stage.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
+| `web/index.html`, `web/src/stage-page/` | the page (`main.ts` connection, input, channel and character switching, `chat.ts` conversation list, `drive.tsx` drive panel, `console.ts` console overlay (console side: `web/src/embed.ts`), `notify.ts` alerts while away, `mic.tsx` / `voice.tsx` voice input, `lines.ts` reply → lines, `arona.ts` / `prana.ts` character config, `stage.css`) |
 | `web/src/stage-page/wake.ts` | wake word: does it start with the name (close matches via jamo) |
 | `web/src/asr/` | `route.ts` opens and closes microphones and picks media or call output, `listen.ts` handles capture and playback pauses, `endpoint.ts` turn timing, `vad.worker.ts` voice detection, `live.worker.ts` captions and Smart Turn, `worker.ts` final transcripts |
 | `web/src/stage/` | BA-REA character stage module (`src/` as is + `panelToggle.ts`). Keep it in step with BA-REA when changing it |
-| `web/vite.config.ts` | `stage.html` build input, dev server `/stage-assets` proxy |
+| `web/vite.config.ts` | `index.html` (Stage) and `console.html` (console) build inputs, `/stage` → `/` (with launch.sh vite serves the pages), dev server `/stage-assets` proxy |
 | `server/cardinal_server/channel/stage_adapter.py` | the stage channel adapter: sending, attachments, connection state, history for the page |
 | `server/cardinal_server/stage.py` | default routes, importing old history |
-| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/files/…`, `/api/stage/admin/revive`, `/stage`, `/stage-assets/…` |
+| `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage`, `/api/stage/files/…`, `/api/stage/admin/revive`, `/`, `/console`, `/stage` (redirect), `/stage-assets/…` |
 | `server/cardinal_server/sdk.py`, `src/session.ts` | stage rules and expression list in the admin prompt |
 | `server/cardinal_server/config.py` | `CARDINAL_STAGE_ASSETS` |
 

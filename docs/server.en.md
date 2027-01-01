@@ -563,11 +563,14 @@ Full DDL in `db.py:SCHEMA`. Column meanings:
 | DELETE | `/api/routes/<id>` | DB |
 | POST | `/api/sessions/<name>/interrupt`, `/restart` | SDK sessions: interrupt the turn / restart continuing the conversation (`{resume, sdk}`). See [SDK mode](sdk-mode.en.md) |
 | GET/POST | `/api/sessions/<name>/pending[/<id>]`, `/mcp[/<server>]`, `/model`, `/permission-mode`, `/context`, `/turns` | SDK sessions: pending questions/permissions, MCP status, model·permission mode, context usage, turn log. See [SDK mode](sdk-mode.en.md) |
-| GET | `/api/bus?limit=&session=&thread=` | messages on the default session-to-session channel (session channel) + delivery results. Web UI `/#bus` |
+| GET | `/api/bus?limit=&session=&thread=` | messages on the default session-to-session channel (session channel) + delivery results. Web UI `/console#bus` |
 | GET | `/api/channel/posts?limit=` | what sessions sent straight to a channel with `router_send` ([Cardinal MCP](mcp.en.md#posting-to-a-channel-directly-router_send)) |
 | GET | `/api/events/<id>/history?session=&n=&scope=` | the n channel messages before that event (capped by the route's `history`; Slack is queried directly and attachments are downloaded). See [Cardinal MCP](mcp.en.md#channel-event-history-event_history) |
 | WS | `/ws/sdk/<name>` | live SDK session conversation (also takes commands) |
-| GET | `/stage`, `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | the stage page, voices and TTS. See [Stage](stage.en.md) |
+| GET | `/` | the main page: the Stage. See [Stage](stage.en.md) |
+| GET | `/console` | the session console page. See [Web UI](web-ui.en.md) |
+| GET | `/stage` | the Stage's old address. Redirects to `/` with the query intact (307) |
+| GET | `/api/stage/…`, `/stage-assets/…`, `/stage-tts/…` | stage state and attachments, character resources, voices and TTS. See [Stage](stage.en.md) |
 | GET | `/api/health` | `{ok, channels: {local, discord, slack: off/connecting/ready/failed: …}, sessions, sdk, admin, ide_host}` |
 | GET | `/api/events?limit=` | DB channel events + deliveries + replies |
 | POST | `/api/channel/inbound` | Flow C (local) |

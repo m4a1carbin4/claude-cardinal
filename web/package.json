@@ -11,6 +11,7 @@
     "test:stage": "node --test tests/stage.browser.mjs",
     "test:stage-channel": "node --test tests/stage-channel.browser.mjs",
     "test:stage-console": "node --test tests/stage-console.browser.mjs",
+    "test:stage-routes": "node --test tests/stage-routes.browser.mjs",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {

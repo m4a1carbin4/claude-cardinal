@@ -1,4 +1,4 @@
-// 카디널 콘솔(/)이 스테이지 오버레이 안 iframe 으로 열린 경우 (/?embed=1, stage-page/console.ts)
+// 카디널 콘솔(/console)이 스테이지 오버레이 안 iframe 으로 열린 경우 (/console?embed=1, stage-page/console.ts)
 export const OVERLAY_CLOSE = 'cardinal-overlay-close';
 
 /** 주소만 ?embed=1 이고 맨 위 창이면 (새 탭에 붙여 넣기) 보통 콘솔로 동작 */

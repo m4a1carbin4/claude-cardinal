@@ -3,7 +3,7 @@
 - 세션 제어: cardinal CLI 호출 (로직은 CLI 한 곳)
 - 세션 기록: ~/.cardinal 파일 → SQLite 수집
 - 웹 터미널: /ws/term/<이름>
-- 메시지 채널: 스테이지(/stage) + 디스코드(DISCORD_TOKEN 있으면) + 슬랙(SLACK_BOT_TOKEN + SLACK_APP_TOKEN 있으면) + local, 라우트 따라 세션에 전달, cardinal reply 로 답장
+- 메시지 채널: 스테이지(메인 화면 /) + 디스코드(DISCORD_TOKEN 있으면) + 슬랙(SLACK_BOT_TOKEN + SLACK_APP_TOKEN 있으면) + local, 라우트 따라 세션에 전달, cardinal reply 로 답장
 - SDK 모드(--sdk): tmux 없이 서버 안에서 Claude Agent SDK 세션을 돌림 (backend=sdk). 채널·라우트는 같이 씀
 - 웹드라이브: 사람과 세션이 같이 쓰는 파일 공간 (/api/drive, 세션마다 /sessions/<이름>, drive.py)
 """
@@ -22,7 +22,7 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import terminal
@@ -506,11 +506,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ---------- 페이지 ----------
 
+    def web_page(name: str):
+        page = WEB_DIST / name
+        return FileResponse(page) if page.is_file() else HTMLResponse(NOT_BUILT)
+
     # 웹 UI. 정적 파일엔 비밀이 없어서 토큰 없이 내려줌 (API/웹소켓은 토큰 필요)
     @app.get("/", include_in_schema=False)
     async def index():
-        page = WEB_DIST / "index.html"
-        return FileResponse(page) if page.is_file() else HTMLResponse(NOT_BUILT)
+        """메인 화면: 스테이지 (docs/stage.md)"""
+        return web_page("index.html")
+
+    @app.get("/console", include_in_schema=False)
+    async def console_page():
+        """세션 콘솔 (docs/web-ui.md). 스테이지 위에 덮일 때도 이 주소"""
+        return web_page("console.html")
+
+    @app.get("/stage", include_in_schema=False)
+    async def old_stage_page(request: Request):
+        """스테이지가 / 로 오기 전 주소. 설치된 안드로이드 앱과 북마크가 씀 → ?token=·?channel= 을 그대로 들고 / 로"""
+        return RedirectResponse("/" + (f"?{request.url.query}" if request.url.query else ""), 307)
 
     @app.get("/api/health", dependencies=api)
     async def health():
@@ -1029,7 +1043,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.websocket("/ws/stage")
     async def ws_stage(ws: WebSocket):
-        """스테이지(/stage) 채널에 붙기.
+        """스테이지 채널에 붙기.
         받음: {"type":"hello","channels","history","active","admins"}, {"type":"channels"},
               {"type":"message","channel","message"}, {"type":"delivery"}, {"type":"drive","path"}, {"type":"result","id","ok"}
         보냄: {"type":"send","channel","text","client_id","id"}, {"type":"select","channel"}, {"type":"revive","channel"}"""
@@ -1074,11 +1088,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 t.add_done_callback(tasks.discard)
 
         await subscribe(ws, stage_hub, stage_hello(), on_text)
-
-    @app.get("/stage", include_in_schema=False)
-    async def stage_page():
-        page = WEB_DIST / "stage.html"
-        return FileResponse(page) if page.is_file() else HTMLResponse(NOT_BUILT)
 
     # 캐릭터·배경 파일. 저작권 있는 게임 리소스라 저장소에 안 넣고 CARDINAL_STAGE_ASSETS 에서 내려줌.
     # spine 로더가 헤더를 못 붙여서 토큰은 쿼리 말고 쿠키(cardinal_token, 스테이지 페이지가 심음)로도 받음

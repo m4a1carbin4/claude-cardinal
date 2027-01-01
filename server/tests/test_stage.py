@@ -240,6 +240,11 @@ class AppTest(Base):
         _, h = self.mcp("event_history", event_id=ids["agy"])
         self.assertEqual(json.loads(h)["events"], [])
 
+    def test_old_stage_address_redirects_home(self):
+        for query in ("", "?token=a%26b&channel=agy"):
+            r = self.client.get("/stage" + query, follow_redirects=False)
+            self.assertEqual((r.status_code, r.headers["location"]), (307, "/" + query))
+
     def wait_sent(self, n):
         for _ in range(100):
             if len(self.sent) >= n:
