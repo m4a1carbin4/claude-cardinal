@@ -72,6 +72,7 @@ SLACK_BOT_TOKEN=xoxb-… SLACK_APP_TOKEN=xapp-… uv run cardinal-server   # wit
 | --- | --- | --- |
 | `CARDINAL_HOME` | `~/.cardinal` | shared with the CLI; passed through when the server calls the CLI |
 | `CARDINAL_WORKSPACE` | `~/.cardinal/workspace` | session working dir (used by the CLI) |
+| `CARDINAL_ADMIN_HOME` | `$CARDINAL_HOME/admin` | fixed working dir of the tmux admin sessions: rules and work records ([admin session](admin-session.en.md)) |
 | `CARDINAL_DB` | `$CARDINAL_HOME/cardinal.db` | |
 | `CARDINAL_HOST` / `CARDINAL_PORT` | `127.0.0.1` / `7878` | also `--host`, `--port` |
 | `CARDINAL_TOKEN` | unset | if set, all HTTP/WS need `?token=` or `Authorization: Bearer` |

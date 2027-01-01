@@ -25,7 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from .channel.base import OutboundFile
 from .channel.stage_adapter import check_route as check_stage_route
-from .config import Settings
+from .config import REPO_ROOT, Settings
 from .db import DB
 from .drive import Drive, DriveError
 from . import worktree as wtree
@@ -160,6 +160,10 @@ class CardinalMcp:
         return (row["name"] == self.settings.admin and row.get("backend") == "sdk"
                 and bool((row.get("sdk_options") or {}).get("admin")))
 
+    def _work_cwd(self, me: dict) -> str:
+        """새 워커의 기본 작업 폴더: 부른 세션과 같은 곳. 관리자는 자기 폴더(관리자 규칙·기록)가 아니라 카디널 저장소"""
+        return str(REPO_ROOT) if self.is_admin(me) else me["cwd"]
+
     def _allowed(self, row: dict, level: str) -> bool:
         if level == "admin":
             return self.is_admin(row)
@@ -253,13 +257,13 @@ class CardinalMcp:
                 f"{who} 결과 보고: 살아있는지, 작업중/완료/중단, 마지막 사람 턴의 지시와 응답 전체, 답 기다리는 질문(SDK)"))
         for m in (self.master, self.admin):
             m.add_tool(self.session_new, name="session_new", description=(
-                "독립 워커 세션 만들기 (내장 서브 에이전트 대신). cwd 를 안 주면 너와 같은 작업 폴더, backend 를 안 주면 너와 같은 방식. "
+                "독립 워커 세션 만들기 (내장 서브 에이전트 대신). cwd 를 안 주면 너와 같은 작업 폴더(관리자는 카디널 저장소), backend 를 안 주면 너와 같은 방식. "
                 "agent: tmux 세션 안에서 돌릴 에이전트 (claude = Claude Code, agy = Antigravity CLI, codex = OpenAI Codex CLI). 안 주면 너와 같은 것 (sdk 는 claude만). "
                 "prompt 를 주면 바로 첫 지시를 보내고, wait=true 면 그 턴의 응답까지 기다려 돌려줌. "
                 "attachments: 첫 지시에 붙일 웹드라이브 경로 목록"))
             m.add_tool(self.session_new_worktree, name="session_new_worktree", description=(
                 "session_new 와 같은데, 워커의 작업 폴더를 새 git worktree 로 만들어 줌 (저장소를 여러 워커가 동시에 고쳐도 안 겹침). "
-                "repo(기본: 너의 작업 폴더)가 git 저장소일 때만 됨. 브랜치는 branch(기본: 세션 이름)로, 이미 있으면 그걸 체크아웃하고 "
+                "repo(기본: 너의 작업 폴더, 관리자는 카디널 저장소)가 git 저장소일 때만 됨. 브랜치는 branch(기본: 세션 이름)로, 이미 있으면 그걸 체크아웃하고 "
                 "없으면 base(기본: 지금 HEAD)에서 새로 만듦. worktree 위치는 dir 로 정하고, 안 주면 카디널 워크스페이스 안 "
                 "<저장소>-<세션 이름>. 세션 만들기가 실패하면 만든 worktree 는 되돌림. 세션을 끝내도 worktree 는 남음 (git worktree remove 로 정리). "
                 "나머지(prompt, wait, attachments, backend, agent, role)는 session_new 와 같음"))
@@ -427,7 +431,7 @@ class CardinalMcp:
         if role not in ("worker", "master"):
             raise ToolError("role 은 worker 또는 master")
         try:
-            row = await self._create_session(me, name=name, role=role, cwd=cwd or me["cwd"], backend=backend,
+            row = await self._create_session(me, name=name, role=role, cwd=cwd or self._work_cwd(me), backend=backend,
                                              agent=agent)
             out = await self._first_prompt(me, row, prompt, wait, timeout_s, attachments)
         except ToolError:
@@ -446,7 +450,7 @@ class CardinalMcp:
             raise ToolError("role 은 worker 또는 master")
         self.settings.workspace.mkdir(parents=True, exist_ok=True)
         try:
-            wt = await wtree.create(cwd=repo or me["cwd"], name=name, base_dir=self.settings.workspace,
+            wt = await wtree.create(cwd=repo or self._work_cwd(me), name=name, base_dir=self.settings.workspace,
                                     branch=branch, base=base, dir=dir)
         except wtree.WorktreeError as e:
             raise ToolError(f"worktree 실패: {e}")

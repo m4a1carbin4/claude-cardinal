@@ -1,0 +1,59 @@
+# 작업 기록 형식
+
+두 파일로 나눈다.
+- `registry.json`: 지금 상태(작업마다 한 항목). 관리자가 보고 판단하는 곳. 작게 유지.
+- `history.jsonl`: 바뀐 일을 한 줄씩 덧붙이는 이력. 고치거나 지우지 않음. 나중에 무슨 일이 있었는지 추적.
+
+## registry.json
+맨 바깥은 `{"version": 1, "updated_at": …, "tasks": [ … ]}`. 고칠 때마다 `updated_at` 도 바꾼다. task 의 필드:
+
+| 필드 | 뜻 |
+|---|---|
+| id | `T-<YYYYMMDD>-<순번 3자리>`. 그날 번호는 registry 와 history 를 둘 다 보고 다음 것 |
+| title | 한 줄 제목 |
+| category | 분류(예: stage-web, android-app, asr, tts, drive, core-server, ops). 같은 분류의 진행 중 작업이 있으면 그 세션에 이어 맡김 |
+| kind | feature · fix · research · ops · question |
+| status | new → assigned → in_progress → review(승인 대기) → done / blocked / cancelled |
+| priority | high · normal · low |
+| source | 요청이 온 곳: channel(stage/discord/slack/channel/terminal), ref(이벤트·메시지 ID), requester, reply_to(답해야 할 ID) |
+| owner | 이 작업을 맡은 관리자 세션 |
+| worker | 실제로 하는 워커: session, worktree, branch, base |
+| commits / outputs | 커밋 해시 / 드라이브 결과물 경로 |
+| needs_approval | 사람 승인이 필요한 남은 단계 |
+| related | 관련 작업 id |
+| created_at / updated_at | ISO 8601, 시간대 포함 (예: 2027-01-01T12:00:00+09:00) |
+| summary | 지금 상태 한두 줄 |
+
+예:
+```json
+{
+  "id": "T-20270101-001",
+  "title": "스테이지 파일 주고받기",
+  "category": "stage-web",
+  "kind": "feature",
+  "status": "review",
+  "priority": "normal",
+  "source": {"channel": "terminal", "ref": null, "requester": "user", "reply_to": null},
+  "owner": "{{admin_example}}",
+  "worker": {"session": "stage-files", "worktree": "/경로/stage-files", "branch": "stage-files", "base": "1234567"},
+  "commits": ["89abcde"],
+  "outputs": [],
+  "needs_approval": ["push/PR", "라이브 반영(빌드+재시작)"],
+  "related": [],
+  "created_at": "2027-01-01T10:00:00+09:00",
+  "updated_at": "2027-01-01T12:00:00+09:00",
+  "summary": "구현 완료, 테스트 통과. 반영 승인 대기."
+}
+```
+
+## history.jsonl 의 한 줄
+`ts, task, by(누가), event(created · assigned · status · message · approval · note)` 와 event 에 맞는 필드(from/to, session, msg, note 등). 예:
+```json
+{"ts":"2027-01-01T10:00:00+09:00","task":"T-20270101-001","by":"{{admin_example}}","event":"created","note":"사용자 요청 분류: 새 작업(stage-web)"}
+{"ts":"2027-01-01T10:01:00+09:00","task":"T-20270101-001","by":"{{admin_example}}","event":"assigned","session":"stage-files","msg":null}
+{"ts":"2027-01-01T12:00:00+09:00","task":"T-20270101-001","by":"{{admin_example}}","event":"status","from":"in_progress","to":"review","msg":"msg_0123abcd"}
+```
+
+## 규칙
+- 끝난 작업(done/cancelled)은 30일 뒤 `registry.json` 에서 빼서 `work/archive/<YYYY-MM>.json` 으로 옮김(이력은 그대로).
+- 세션이 죽으면 registry 의 worker.session 으로 되살리거나(`session_restart`) 새 워커에 worktree 를 넘겨 이어감.

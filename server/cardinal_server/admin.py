@@ -1,6 +1,6 @@
 """다중화 tmux 관리자 세션(claude + agy + codex) 관리.
 
-<base>-claude, <base>-agy, <base>-codex tmux 마스터 세션을 같은 작업 폴더(REPO_ROOT)와 같은 공유 드라이브 폴더
+<base>-claude, <base>-agy, <base>-codex tmux 마스터 세션을 같은 작업 폴더(settings.admin_home, admin_home.py)와 같은 공유 드라이브 폴더
 (/sessions/<base>)로 띄우고 /mcp/admin 권한을 줌 (CARDINAL_ADMIN_BACKEND=tmux, 기본값).
 
 스테이지와는 채널 라우트로만 이어짐: 뜰 때 자기 채널(stage #claude 등)에 기본 라우트를 붙이고 (stage.py),
@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from . import admin_home
 from .channel.stage_adapter import STAGE_CHANNELS as ADMIN_AGENTS
 from .cli import Cli, CliError
 from .config import REPO_ROOT, Settings
@@ -102,6 +103,28 @@ class AdminManager:
         self.drive.ensure_session(self.base)
         self.shared_dir.mkdir(parents=True, exist_ok=True)
 
+    def _ensure_home(self) -> bool:
+        """고정 작업 폴더와 규칙 파일·기록 준비. 규칙 파일을 못 써도 폴더만 있으면 세션은 띄움"""
+        home = self.settings.admin_home
+        try:
+            admin_home.seed(home, {
+                "admin_home": str(home),
+                "admin_sessions": " · ".join(self.session_name(a) for a in ADMIN_AGENTS),
+                "admin_example": self.session_name("claude"),
+                "repo": str(REPO_ROOT),
+                "home": str(self.settings.home),
+            })
+        except OSError as e:
+            log.warning("관리자 폴더 %s 준비 실패: %s", home, e)
+        return home.is_dir()
+
+    def _extra_args(self, agent: str) -> list[str]:
+        dirs = [self.drive.root, self.settings.home]
+        # 저장소는 읽고 조사하라고 줌. codex 는 --add-dir 이 "쓰기 허용 폴더"이고 읽기는 원래 어디든 되니 안 줌
+        if agent != "codex":
+            dirs.append(REPO_ROOT)
+        return [f"--add-dir={d}" for d in dirs]
+
     @property
     def active(self) -> str:
         a = self._state.get("active")
@@ -152,6 +175,7 @@ class AdminManager:
         if agent not in ADMIN_AGENTS:
             raise ValueError(f"모르는 관리자 에이전트: {agent}")
         self._ensure_shared_dir()
+        home_ok = self._ensure_home()
         name = self.session_name(agent)
         self.drive.ensure_session(name)
         await self.ingestor.sync()
@@ -178,15 +202,17 @@ class AdminManager:
             except CliError as e:
                 log.warning("tmux 관리자 세션 %s 되살리기 실패 → 새로 생성 시도: %s", name, e)
 
-        extra_args = [f"--add-dir={self.drive.root}", f"--add-dir={self.settings.home}"]
+        if not home_ok:
+            log.warning("관리자 폴더가 없어 %s 세션을 안 만듦: %s", name, self.settings.admin_home)
+            return None
         try:
             await self.cli.new(
                 name,
                 role="master",
-                cwd=str(REPO_ROOT),
+                cwd=str(self.settings.admin_home),
                 trust=True,
                 agent=agent,
-                claude_args=extra_args,
+                claude_args=self._extra_args(agent),
                 admin=True,
                 admin_base=self.base,
             )

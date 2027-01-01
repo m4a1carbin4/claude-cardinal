@@ -104,7 +104,7 @@ An external channel (Discord, Slack, Stage, local) event arrives as a single `[c
 | `channel_read(limit?, thread?)` | ✓ | ✓ | messages I sent or received (oldest first), plus delivery results for the ones I sent |
 | `drive_list` `drive_read` `drive_write` `drive_move` `drive_delete` | ✓ | ✓ | work with webdrive files (list, read/write text, move, delete). A path without `/` is relative to my session folder → [webdrive](drive.en.md) |
 | `drive_upload(src, path?, keep_source?)` / `drive_load(path, dest?)` | ✓ | ✓ | move local → drive / copy drive → local |
-| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | create a worker. cwd, backend and agent (claude/agy/codex, tmux-to-tmux only) default to the caller's. Records the parent |
+| `session_new(name, prompt?, role?, cwd?, backend?, wait?, timeout_s?, attachments?, agent?)` | | ✓ | create a worker. cwd, backend and agent (claude/agy/codex, tmux-to-tmux only) default to the caller's (for an admin, cwd defaults to the Cardinal repo). Records the parent |
 | `session_send(name, text, wait=true, timeout_s?, now?, attachments?)` | ✓* | ✓ | send an instruction (queued after the current work). `attachments`: drive files to hand over |
 | `session_wait(name, timeout_s?)` | ✓* | ✓ | wait for the current work to finish, then report. Returns right away on a question/permission wait |
 | `session_report(name)` | ✓* | ✓ | alive?, working/done/interrupted, last human turn in full, pending questions (SDK) |

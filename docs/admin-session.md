@@ -6,15 +6,41 @@
 
 ## 다중화 tmux 관리자 (기본, `CARDINAL_ADMIN_BACKEND=tmux`)
 
-- 서버가 시작되면(SDK 모드 여부와 무관) 같은 작업 폴더(카디널 저장소)에 tmux 마스터 세션을 띄움:
+- 서버가 시작되면(SDK 모드 여부와 무관) 같은 작업 폴더([관리자 폴더](#관리자-폴더-cardinaladmin))에 tmux 마스터 세션을 띄움:
   - `<CARDINAL_ADMIN>-claude` (기본 `cardinal-claude`, Claude Code)
   - `<CARDINAL_ADMIN>-agy` (기본 `cardinal-agy`, Antigravity CLI)
   - `<CARDINAL_ADMIN>-codex` (기본 `cardinal-codex`, OpenAI Codex CLI. `codex` 가 PATH 에 없으면 이것만 건너뜀. [codex 세션](session-system.md#codex-세션-codex))
 - 이미 존재하면 `cardinal revive`로 기존 대화를 이어서 되살리고, 없으면 `--admin --admin-base <base> --trust`로 생성함
-- **공유 작업 공간·기록**: 세 세션 모두 작업 폴더는 카디널 저장소, 공유 드라이브 폴더는 `/sessions/<base>` (기본 `/sessions/cardinal`, `NOTES.md` 공유. `stage-history.*` 는 예전 스테이지 기록 보관용). `--add-dir`로 드라이브와 `~/.cardinal` 접근 허용
+- **공유 작업 공간·기록**: 세 세션 모두 작업 폴더는 관리자 폴더, 공유 드라이브 폴더는 `/sessions/<base>` (기본 `/sessions/cardinal`, `NOTES.md` 공유. `stage-history.*` 는 예전 스테이지 기록 보관용). `--add-dir`로 드라이브·`~/.cardinal`·저장소(codex 제외) 접근 허용
 - **권한·보호**: 모두 `/mcp/admin` 권한을 가지며, 예약 이름(`<base>`, `<base>-claude`, `<base>-agy`, `<base>-codex`)은 다른 세션에 쓸 수 없고 `purge`·다른 세션의 `session_kill`이 차단됨
 - **스테이지 연결**: 뜰 때 자기 [스테이지](stage.md) 채널(`claude` / `agy` / `codex`)에 기본 라우트가 붙음. 말을 주고받는 건 다른 채널과 같고(`[cardinal:event …]` → `reply`), 대화 기록도 채널마다 따로
 - **승계는 사람이**: claude 한도 소진 시 agy 로 넘기던 자동 승계와 `[인수인계]` 요약은 없음. 스테이지에서 `agy · 프라나` 버튼으로 채널을 바꿔 말하고, 세션끼리는 `NOTES.md` 와 `channel_post` 로 넘김
+
+## 관리자 폴더 (`~/.cardinal/admin`)
+
+tmux 관리자 세션들의 고정 작업 폴더. 코드 저장소(라이브 체크아웃)가 아니라 여기서 뜨고, 셋이 같은 규칙과 작업 기록을 씀. 위치는 `CARDINAL_ADMIN_HOME` 으로 바꿈 (기본 `$CARDINAL_HOME/admin`).
+
+```
+~/.cardinal/admin/
+  AGENTS.md            공통 규칙. codex·agy 가 바로 읽음
+  CLAUDE.md            claude 용. @AGENTS.md 로 가져오기만 함
+  work/FORMAT.md       기록 형식
+  work/registry.json   작업의 지금 상태 {"version":1,"updated_at":…,"tasks":[…]}
+  work/history.jsonl   바뀐 일을 한 줄씩 덧붙이는 이력
+  .profile.json        서버가 마지막으로 쓴 규칙 파일의 해시
+```
+
+- **규칙 요약**: 관리자는 관리·분석·제안을 맡고, 따로 요청이 없으면 주요 작업은 워커에게 맡김. 요청은 먼저 분류하고, 스테이지 요청은 작업보다 답변이 먼저. 기록에 관련된 진행 중 작업이 있으면 그 세션에 이어 맡기고, 새 분류이거나 동시에 돌릴 일일 때만 새 워커를 만듦
+- **원본**: `server/cardinal_server/admin_profile/*.tmpl`. 경로·세션 이름은 만들 때 실제 값으로 채움
+- **준비와 갱신**: 서버가 관리자 세션을 확인할 때마다(서버 시작, 스테이지에서 되살리기) 폴더를 맞춤
+  - 없는 규칙 파일은 만듦 (지워도 다시 생김)
+  - 서버가 쓴 그대로인 파일은 원본이 바뀌면 갱신됨. **사용자가 고친 파일은 안 건드림** (원본으로 돌아가려면 그 파일을 지우면 됨)
+  - `registry.json`·`history.jsonl` 은 없을 때만 빈 것으로 만들고, 있으면 내용이 깨졌어도 안 씀
+- **읽을 수 있는 폴더**: claude·agy 에는 드라이브·카디널 데이터·저장소를 `--add-dir` 로 줌. codex 의 `--add-dir` 은 쓰기 허용 폴더라서 저장소는 뺌 (읽기는 원래 됨)
+- **워커의 기본 작업 폴더**: 관리자가 `session_new` 의 `cwd`, `session_new_worktree` 의 `repo` 를 안 주면 관리자 폴더가 아니라 카디널 저장소
+- **캐릭터**: 이름·말투·표정 코드는 같이 쓰는 규칙 파일에 안 넣고, 지금처럼 세션마다 시스템 프롬프트로 줌 (`src/session.ts` 의 `MCP_ADMIN_PROMPT`)
+- **예전 세션**: 저장소를 작업 폴더로 만들어진 관리자 세션은 되살려도 그 폴더 그대로라 대화와 쌓인 말투가 이어짐. 세션 기록(`sessions/<이름>/`)이 없어 새로 만들 때부터 관리자 폴더에서 뜸
+- SDK 관리자(`CARDINAL_ADMIN_BACKEND=sdk`)는 그대로 저장소에서 뜸
 
 ## 단일 SDK 관리자 (`CARDINAL_ADMIN_BACKEND=sdk`)
 
@@ -67,10 +93,11 @@
 | 파일 | |
 | --- | --- |
 | `server/cardinal_server/admin.py` | 다중화 tmux 관리자(`AdminManager`): `claude`+`agy`+`codex` 생성·복구, 스테이지 기본 라우트, 마지막에 고른 채널 |
+| `server/cardinal_server/admin_home.py`, `admin_profile/` | 관리자 폴더 준비·갱신, 규칙 파일 원본 |
 | `server/cardinal_server/sdk.py` | `ADMIN_PROMPT`, `SdkManager.ensure_admin` (`CARDINAL_ADMIN_BACKEND=sdk` 전용) |
 | `server/cardinal_server/mcp_server.py` | `/mcp/admin`, 관리 도구, tmux/SDK 관리자 판별 및 `session_kill` 막기 |
 | `server/cardinal_server/sessions.py` | 관리자 예약 이름·`purge` 보호, `restart` (sdk/tmux 공통) |
-| `server/cardinal_server/config.py` | `CARDINAL_ADMIN`, `CARDINAL_ADMIN_BACKEND` |
+| `server/cardinal_server/config.py` | `CARDINAL_ADMIN`, `CARDINAL_ADMIN_BACKEND`, `CARDINAL_ADMIN_HOME` |
 | `server/cardinal_server/app.py` | `/ws/stage`, `/api/stage/admin/revive`, `/api/health`의 `admin`, 세션 행 `admin` |
 | `src/session.ts`, `src/cli.ts`, `src/store.ts` | tmux 관리자 세션 생성(`--admin`, `--admin-base`), `/mcp/admin` 연결, 관리자·스테이지 프롬프트 |
 

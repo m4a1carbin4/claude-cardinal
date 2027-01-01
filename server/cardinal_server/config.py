@@ -26,6 +26,7 @@ class Settings:
     drive: Path  # 웹드라이브 (사람·세션이 같이 쓰는 파일 공간, drive.py)
     drive_max_upload: int  # 웹에서 올리는 파일 하나 한도 (바이트)
     admin: str | None  # 관리자 세션 기본 이름 (CARDINAL_ADMIN, 기본 cardinal). None = 끔
+    admin_home: Path  # tmux 관리자 세션들의 고정 작업 폴더: 규칙 파일·작업 기록 (CARDINAL_ADMIN_HOME, 기본 <home>/admin, admin_home.py)
     admin_backend: str  # 관리자 세션 백엔드 (CARDINAL_ADMIN_BACKEND, 기본 tmux = claude+agy+codex 다중화, sdk = 기존 단일 SDK)
     ide_host: str | None  # 웹 UI 의 'VS Code 로 열기'가 SSH 원격으로 열 때 대상 (CARDINAL_IDE_HOST, 예 user@my-mac). None = 이 기기에서 열기
     stage_assets: Path  # 스테이지 페이지(/) 캐릭터·배경 파일 (CARDINAL_STAGE_ASSETS). 저장소엔 안 넣음
@@ -95,6 +96,7 @@ def load() -> Settings:
         drive=Path(os.environ.get("CARDINAL_DRIVE", home / "drive")).expanduser(),
         drive_max_upload=int(os.environ.get("CARDINAL_DRIVE_MAX_MB", "1024")) * 1024 * 1024,
         admin=_admin_name(os.environ.get("CARDINAL_ADMIN", "cardinal")),
+        admin_home=Path(os.environ.get("CARDINAL_ADMIN_HOME") or home / "admin").expanduser().absolute(),
         admin_backend=_admin_backend(os.environ.get("CARDINAL_ADMIN_BACKEND", "tmux")),
         ide_host=_ide_host(os.environ.get("CARDINAL_IDE_HOST", "")),
         stage_assets=Path(os.environ.get("CARDINAL_STAGE_ASSETS", home / "stage-assets")).expanduser(),

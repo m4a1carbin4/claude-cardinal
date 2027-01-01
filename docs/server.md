@@ -72,6 +72,7 @@ SLACK_BOT_TOKEN=xoxb-… SLACK_APP_TOKEN=xapp-… uv run cardinal-server   # 슬
 | --- | --- | --- |
 | `CARDINAL_HOME` | `~/.cardinal` | CLI랑 공유. 서버가 CLI 부를 때도 그대로 넘김 |
 | `CARDINAL_WORKSPACE` | `~/.cardinal/workspace` | 세션 작업 폴더 (CLI가 씀) |
+| `CARDINAL_ADMIN_HOME` | `$CARDINAL_HOME/admin` | tmux 관리자 세션의 고정 작업 폴더: 규칙·작업 기록 ([관리자 세션](admin-session.md)) |
 | `CARDINAL_DB` | `$CARDINAL_HOME/cardinal.db` | |
 | `CARDINAL_HOST` / `CARDINAL_PORT` | `127.0.0.1` / `7878` | `--host`, `--port`로도 |
 | `CARDINAL_TOKEN` | 없음 | 있으면 HTTP/WS 전부 `?token=` 또는 `Authorization: Bearer` |
