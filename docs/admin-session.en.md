@@ -38,6 +38,22 @@ The fixed working directory of the tmux admin sessions. They start here instead 
 - **Older sessions**: an admin session created in the repo keeps that directory when revived, so its conversation and the personality built up in it carry on. The admin folder applies once a session is created anew, i.e. when its record (`sessions/<name>/`) is gone
 - The SDK admin (`CARDINAL_ADMIN_BACKEND=sdk`) still runs in the repo
 
+### Moving over from the old admins
+
+A tool that carries the records and work of admins that ran in the repo over to new sessions in the admin folder. Run it in `server/`. It never stops or starts a session.
+
+```
+python -m cardinal_server.admin_migrate plan   --out DIR            draft: registry.json, history.jsonl, handoff/<session>.md, review.md
+python -m cardinal_server.admin_migrate check  --from DIR           validate the edited draft
+python -m cardinal_server.admin_migrate apply  --from DIR --yes     put it in the admin folder (only while that is empty)
+python -m cardinal_server.admin_migrate backup --agent A --out DIR  copy of the session record and DB (stopped sessions only, --with-conversation adds the conversation)
+```
+
+- `plan` only reads Cardinal and agent data. Tasks are guesses from channel messages, sessions and git, so each one carries `needs_review`. `apply` refuses until a human has checked them and set it to `[]`
+- `handoff/<session>.md` has real stage replies of that character, likely user preferences, claude's auto memory and where the old conversation is. The new session reads it in its first turn
+- Drafts contain conversation text (mode 600, values that look like tokens are masked)
+- Switch one session at a time: `cardinal kill <name>` → move `sessions/<name>/` aside (don't delete it) → revive from the stage. To go back, stop the new session, put that folder back and revive: the old conversation continues. Don't use `--purge`, it can't be undone
+
 ## How it starts
 
 - Named `cardinal` (change with `CARDINAL_ADMIN`, `CARDINAL_ADMIN=0` turns it off). SDK mode only
